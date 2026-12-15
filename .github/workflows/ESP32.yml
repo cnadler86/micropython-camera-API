@@ -2,14 +2,20 @@ name: ESP32
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing v* tag to publish, or leave empty for a build only
+        required: false
+        type: string
+        default: ''
   push:
     branches:
       - '**'
+    tags:
+      - 'v*'
     paths:
       - 'src/**'
       - '.github/workflows/*.yml'
-    tags-ignore:
-      - 'v*'
   pull_request:
     branches:
       - master
@@ -59,8 +65,8 @@ jobs:
         if: steps.cache_esp_idf.outputs.cache-hit != 'true'
         run: |
           cd ~
-          if [ "${{ github.ref }}" == "refs/heads/master" ]; then
-            echo "Master branch detected - cloning MicroPython release: $MPY_RELEASE"
+          if [ "${{ github.ref }}" == "refs/heads/master" ] || [ "${{ github.ref_type }}" == "tag" ]; then
+            echo "Master or release tag detected - cloning MicroPython release: $MPY_RELEASE"
             git clone --depth 1 --branch ${{ env.MPY_RELEASE }} https://github.com/micropython/micropython.git
           else
             echo "Development branch detected - cloning latest MicroPython master"
@@ -183,11 +189,37 @@ jobs:
           cd ~/micropython/ports/esp32/build-${BUILD_TARGET}
           python ../makeimg.py sdkconfig bootloader/bootloader.bin partition_table/partition-table.bin micropython.bin firmware.bin micropython.uf2
           mkdir -p ~/artifacts
-          mv ~/micropython/ports/esp32/build-${BUILD_TARGET}/firmware.bin ~/artifacts/firmware.bin
+          mv ~/micropython/ports/esp32/build-${BUILD_TARGET}/firmware.bin ~/artifacts/firmware-${MPY_RELEASE}-${FW_NAME}.bin
 
       - name: Upload firmware artifact
         uses: actions/upload-artifact@v4
         with:
           name: mpy_cam-${{ env.MPY_RELEASE }}-${{ env.FW_NAME }}
-          path: ~/artifacts/**
+          path: ~/artifacts/*.bin
           retention-days: 5
+
+  publish-release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && startsWith(inputs.release_tag, 'v'))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download firmware artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: mpy_cam-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          test "$(find release-assets -maxdepth 1 -type f -name '*.bin' | wc -l)" -gt 0
+          gh release create "$RELEASE_TAG" release-assets/*.bin \
+            --title "MicroPython Camera API $RELEASE_TAG" \
+            --generate-notes \
+            --verify-tag
