@@ -10,8 +10,11 @@ target_sources(usermod_mp_camera INTERFACE
 )
 
 idf_component_get_property(camera_dir esp32-camera COMPONENT_DIR)
+idf_component_get_property(jpeg_dir espressif__esp_jpeg COMPONENT_DIR)
 target_include_directories(usermod_mp_camera INTERFACE
     ${camera_dir}/driver/include
+    ${camera_dir}/conversions/include
+    ${jpeg_dir}/include
 )
 
 #     # Set MP_CAMERA_DRIVER_VERSION if available

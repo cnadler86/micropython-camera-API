@@ -260,14 +260,9 @@ The firmware images support the following cameras out of the box, but is therefo
 
 To build the project, follow these instructions:
 
-- [ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/v5.2.3/esp32/get-started/index.html): I used version 5.2.3, but it might work with other versions (see notes).
-- Clone the micropython repo and this repo in a folder, e.g. "MyESPCam". MicroPython version 1.24 or higher is required (at least commit 92484d8).
-- You will have to add the ESP32-Camera driver. To do this, add the following to the respective idf_component.yml file (e.g. in micropython/ports/esp32/main/idf_component.yml):
-
-```yml
-  espressif/esp32-camera:
-    git: https://github.com/cnadler86/esp32-camera.git
-```
+- [ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/v5.5.4/esp32/get-started/index.html): MicroPython v1.29.0 supports ESP-IDF v5.3 and selected v5.4/v5.5 releases; v5.5.4 is the newest supported release.
+- Clone the MicroPython repo and this repo in a folder, e.g. "MyESPCam". MicroPython v1.29.0 is the latest release supported by this project.
+- The ESP32-Camera driver is included as a submodule and pinned to upstream v2.2.0. Its JPEG dependency is resolved by the component manager; no additional driver entry in the MicroPython manifest is needed.
 
 ### Add camera configurations to your board (optional, but recommended)
 
@@ -346,7 +341,7 @@ If you also want to include the [mp_jpeg module](https://github.com/cnadler86/mp
 To build the project, just use the buils script with the path to your micropython folder:
 
 ```bash
-./build.sh -m path/to/micropython -b ESP32_GENERIC_S3
+./build.sh path/to/micropython -i path/to/esp-idf-v5.5.4 -b ESP32_GENERIC_S3 -v SPIRAM_OCT
 ```
 
 Use `./build.sh -h` to see all available options.
