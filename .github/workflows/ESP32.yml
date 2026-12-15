@@ -30,12 +30,16 @@ concurrency:
 jobs:
   setup-environment:
     runs-on: ubuntu-24.04
+    outputs:
+      mpy_release: ${{ steps.mpy-release.outputs.tag_name }}
     steps:
      # Get the latest MicroPython release
       - name: Get MicroPython latest release
+        id: mpy-release
         run: |
-          MPY_RELEASE=$(curl --silent "https://api.github.com/repos/micropython/micropython/releases/latest" | jq -r .tag_name)
+          MPY_RELEASE=$(curl --fail --silent --show-error "https://api.github.com/repos/micropython/micropython/releases/latest" | jq -er .tag_name)
           echo "MPY_RELEASE=${MPY_RELEASE}" >> $GITHUB_ENV
+          echo "tag_name=${MPY_RELEASE}" >> $GITHUB_OUTPUT
 
       # Cache ESP-IDF dependencies and MicroPython
       - name: Cache ESP-IDF and MicroPython
@@ -94,6 +98,8 @@ jobs:
   build:
     needs: setup-environment
     runs-on: ubuntu-24.04
+    env:
+      MPY_RELEASE: ${{ needs.setup-environment.outputs.mpy_release }}
     strategy:
       fail-fast: false
       matrix:
@@ -123,12 +129,6 @@ jobs:
           - ESP32_GENERIC_S3-SPIRAM_OCT@XENOIONEX
 
     steps:
-     # Get the latest MicroPython release
-      - name: Get MicroPython latest release
-        run: |
-          MPY_RELEASE=$(curl --silent "https://api.github.com/repos/micropython/micropython/releases/latest" | jq -r .tag_name)
-          echo "MPY_RELEASE=${MPY_RELEASE}" >> $GITHUB_ENV
-
       # Cache ESP-IDF dependencies and MicroPython
       - name: Cache ESP-IDF and MicroPython
         uses: actions/cache@v4
@@ -205,6 +205,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Download firmware artifacts
         uses: actions/download-artifact@v4
         with:
