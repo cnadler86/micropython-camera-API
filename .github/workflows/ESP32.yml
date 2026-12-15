@@ -30,6 +30,10 @@ concurrency:
 jobs:
   setup-environment:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
     outputs:
       mpy_release: ${{ steps.mpy-release.outputs.tag_name }}
     steps:
@@ -37,7 +41,7 @@ jobs:
       - name: Get MicroPython latest release
         id: mpy-release
         run: |
-          MPY_RELEASE=$(curl --fail --silent --show-error "https://api.github.com/repos/micropython/micropython/releases/latest" | jq -er .tag_name)
+          MPY_RELEASE=$(gh api repos/micropython/micropython/releases/latest --jq .tag_name)
           echo "MPY_RELEASE=${MPY_RELEASE}" >> $GITHUB_ENV
           echo "tag_name=${MPY_RELEASE}" >> $GITHUB_OUTPUT
 
@@ -175,11 +179,12 @@ jobs:
           fi
           
           if [ -n "${CAMERA_MODEL}" ]; then
-            echo "FW_NAME=${CAMERA_MODEL}" >> $GITHUB_ENV
+            FW_NAME="${CAMERA_MODEL}"
             IDF_CMD="${IDF_CMD} -D MICROPY_CAMERA_MODEL=${CAMERA_MODEL}"
           else
-            echo "FW_NAME=${BUILD_TARGET}" >> $GITHUB_ENV
+            FW_NAME="${BUILD_TARGET}"
           fi
+          echo "FW_NAME=${FW_NAME}" >> "$GITHUB_ENV"
           
           FINAL_CMD="${IDF_CMD} build"
           
@@ -221,8 +226,20 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
           set -euo pipefail
-          test "$(find release-assets -maxdepth 1 -type f -name '*.bin' | wc -l)" -gt 0
-          gh release create "$RELEASE_TAG" release-assets/*.bin \
-            --title "MicroPython Camera API $RELEASE_TAG" \
-            --generate-notes \
-            --verify-tag
+          asset_count=$(find release-assets -maxdepth 1 -type f -name '*.bin' | wc -l)
+          unique_asset_count=$(find release-assets -maxdepth 1 -type f -name '*.bin' -printf '%f\n' | sort -u | wc -l)
+          test "$asset_count" -gt 0
+          test "$asset_count" -eq "$unique_asset_count"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            if old_assets=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' | grep -E '^firmware-v[^/]+-\.bin$'); then
+              while IFS= read -r asset; do
+                gh release delete-asset "$RELEASE_TAG" "$asset" --yes
+              done <<< "$old_assets"
+            fi
+            gh release upload "$RELEASE_TAG" release-assets/*.bin --clobber
+          else
+            gh release create "$RELEASE_TAG" release-assets/*.bin \
+              --title "MicroPython Camera API $RELEASE_TAG" \
+              --generate-notes \
+              --verify-tag
+          fi
