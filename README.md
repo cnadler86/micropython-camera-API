@@ -40,6 +40,7 @@ If you are not familiar with building custom firmware, visit the [releases](http
 To flash the firmware, you can use for example [https://esp.huhn.me/](https://esp.huhn.me/).
 
 These firmware binaries also include the [mp_jpeg modul](https://github.com/cnadler86/mp_jpeg) to encode/decode JPEGs.
+Pushing a version tag matching `v*` starts the firmware build matrix and publishes all board binaries as a GitHub release after the builds succeed. Existing tags can be published by manually running the `ESP32` workflow with the tag in its `release_tag` input.
 
 ## Using the API
 
