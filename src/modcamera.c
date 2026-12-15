@@ -137,11 +137,11 @@ void mp_camera_hal_construct(
         self->camera_config.pin_xclk = external_clock_pin;
         if (sccb_i2c_port != -1) {
             self->camera_config.sccb_i2c_port = sccb_i2c_port;
-            self->camera_config.pin_sscb_sda = -1;  // Set sda_pin = -1 to signal esp_camera_init to use SCCB_Use_Port()
-            self->camera_config.pin_sscb_scl = -1;
+            self->camera_config.pin_sccb_sda = -1;  // Set sda_pin = -1 to signal esp_camera_init to use SCCB_Use_Port()
+            self->camera_config.pin_sccb_scl = -1;
         } else {
-            self->camera_config.pin_sscb_sda = sccb_sda_pin;
-            self->camera_config.pin_sscb_scl = sccb_scl_pin;
+            self->camera_config.pin_sccb_sda = sccb_sda_pin;
+            self->camera_config.pin_sccb_scl = sccb_scl_pin;
             self->camera_config.sccb_i2c_port = sccb_i2c_port;
         }
         self->camera_config.frame_size = frame_size;        
