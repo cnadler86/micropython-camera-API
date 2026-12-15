@@ -204,14 +204,19 @@ jobs:
           retention-days: 5
 
   publish-release:
-    needs: build
+    needs: [setup-environment, build]
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && startsWith(inputs.release_tag, 'v'))
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    env:
+      MPY_RELEASE: ${{ needs.setup-environment.outputs.mpy_release }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.release_tag || github.ref }}
 
       - name: Download firmware artifacts
         uses: actions/download-artifact@v4
@@ -230,6 +235,22 @@ jobs:
           unique_asset_count=$(find release-assets -maxdepth 1 -type f -name '*.bin' -printf '%f\n' | sort -u | wc -l)
           test "$asset_count" -gt 0
           test "$asset_count" -eq "$unique_asset_count"
+          previous_tag=$(git describe --tags --abbrev=0 "${RELEASE_TAG}^")
+          generated_notes=$(gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
+            --method POST \
+            -f tag_name="$RELEASE_TAG" \
+            -f previous_tag_name="$previous_tag" \
+            --jq .body)
+          release_notes=$(cat <<EOF
+          ## MicroPython Camera API $RELEASE_TAG
+
+          Prebuilt ESP32 firmware for MicroPython $MPY_RELEASE across $asset_count supported board variants.
+
+          Firmware assets are named by MicroPython version and board/camera configuration.
+
+          $generated_notes
+          EOF
+          )
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             if old_assets=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' | grep -E '^firmware-v[^/]+-\.bin$'); then
               while IFS= read -r asset; do
@@ -237,9 +258,12 @@ jobs:
               done <<< "$old_assets"
             fi
             gh release upload "$RELEASE_TAG" release-assets/*.bin --clobber
+            gh release edit "$RELEASE_TAG" \
+              --title "MicroPython Camera API $RELEASE_TAG" \
+              --notes "$release_notes"
           else
             gh release create "$RELEASE_TAG" release-assets/*.bin \
               --title "MicroPython Camera API $RELEASE_TAG" \
-              --generate-notes \
+              --notes "$release_notes" \
               --verify-tag
           fi
