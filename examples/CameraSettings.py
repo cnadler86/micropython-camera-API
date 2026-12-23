@@ -34,8 +34,9 @@ async def stream_camera(writer):
         while True:
             frame = await cam.acapture() # This is the async version of capture, you can also use frame = cam.capture() instead
             if frame:
-                writer.write(b'--frame\r\nContent-Type: image/jpeg\r\n\r\n')
+                writer.write(b'--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n' % len(frame))
                 writer.write(frame)
+                writer.write(b'\r\n')
                 await writer.drain()
                 
     finally:
@@ -68,7 +69,6 @@ async def handle_client(reader, writer):
                 try:
                     cam.reconfigure(**{method_name: value})
                     print(f"Camera reconfigured with {method_name}={value}")
-                    print("This action restores all previous configuration!")
                     response = 'HTTP/1.1 200 OK\r\n\r\n'
                     writer.write(response.encode())
                     await writer.drain()

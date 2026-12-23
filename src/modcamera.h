@@ -94,8 +94,17 @@ typedef gainceiling_t hal_camera_gainceiling_t;
 typedef struct hal_camera_obj {
     mp_obj_base_t       base;
     camera_config_t     camera_config;
-    bool                initialized;
+    size_t              jpeg_buffer_size;   // Requested by the user, 0 = automatic
+    size_t              allocated_jpeg_size; // Size of the JPEG frame buffers in use
+    volatile bool       initialized;
+    volatile bool       capturing;          // A thread is waiting for a frame without holding the GIL
     camera_fb_t         *captured_buffer;
+    uint32_t            user_settings;      // Mask of the sensor settings changed by the user
+    #if CONFIG_CAMERA_AF_SUPPORT
+    bool                af_enabled;
+    bool                af_continuous;
+    uint32_t            af_timeout_ms;
+    #endif
 } hal_camera_obj_t;
 
 #endif // CONFIG_IDF_TARGET_ESP32 || CONFIG_IDF_TARGET_ESP32S2 || CONFIG_IDF_TARGET_ESP32S3
@@ -128,6 +137,7 @@ typedef hal_camera_gainceiling_t mp_camera_gainceiling_t;
  * @param jpeg_quality JPEG quality.
  * @param fb_count Number of framebuffers.
  * @param grab_mode Grab mode (single-shot/when-empty OR continous/latest)
+ * @param jpeg_buffer_size Size of a JPEG frame buffer in bytes (0 = automatic).
  */
 extern void mp_camera_hal_construct(
     mp_camera_obj_t *self,
@@ -142,11 +152,12 @@ extern void mp_camera_hal_construct(
     int8_t sccb_scl_pin,
     int8_t sccb_i2c_port,
     int32_t xclk_freq_hz,
-    mp_camera_pixformat_t pixel_format,
-    mp_camera_framesize_t frame_size,
-    int8_t jpeg_quality,
-    int8_t fb_count,
-    mp_camera_grabmode_t grab_mode);
+    mp_int_t pixel_format,
+    mp_int_t frame_size,
+    mp_int_t jpeg_quality,
+    mp_int_t fb_count,
+    mp_int_t grab_mode,
+    mp_int_t jpeg_buffer_size);
 
 /**
  * @brief Initializes the camera hardware abstraction layer. Will be called during API constructor
@@ -163,6 +174,13 @@ extern void mp_camera_hal_init(mp_camera_obj_t *self); //since we are not passin
 extern void mp_camera_hal_deinit(mp_camera_obj_t *self);
 
 /**
+ * @brief Releases the camera hardware on a soft reset. Never raises an exception.
+ * 
+ * @param self Pointer to the camera object.
+ */
+extern void mp_camera_hal_soft_reset(mp_camera_obj_t *self);
+
+/**
  * @brief Returns true, if camera is initialized.
  * 
  * @param self Pointer to the camera object.
@@ -171,6 +189,7 @@ extern bool mp_camera_hal_initialized(mp_camera_obj_t *self);
 
 /**
  * @brief Reconfigures the camera hardware abstraction layer.
+ * @details Sensor settings changed by the user are kept.
  * 
  * @param self Pointer to the camera object.
  * @param frame_size Frame size.
@@ -178,7 +197,7 @@ extern bool mp_camera_hal_initialized(mp_camera_obj_t *self);
  * @param grab_mode Grab mode.
  * @param fb_count Number of framebuffers.
  */
-extern void mp_camera_hal_reconfigure(mp_camera_obj_t *self, mp_camera_framesize_t frame_size, mp_camera_pixformat_t pixel_format, mp_camera_grabmode_t grab_mode, mp_int_t fb_count);
+extern void mp_camera_hal_reconfigure(mp_camera_obj_t *self, mp_int_t frame_size, mp_int_t pixel_format, mp_int_t grab_mode, mp_int_t fb_count);
 
 /**
  * @brief Captures an image and returns it as mp_obj_t (e.g. mp_obj_new_memoryview).
@@ -213,7 +232,7 @@ extern const mp_rom_map_elem_t mp_camera_hal_pixel_format_table[9];
  * @brief Table mapping frame sizes API to their corresponding values at HAL.
  * @details Needs to be defined in the port-specific implementation.
  */
-extern const mp_rom_map_elem_t mp_camera_hal_frame_size_table[24];
+extern const mp_rom_map_elem_t mp_camera_hal_frame_size_table[25];
 
 /**
  * @brief Table mapping gainceiling API to their corresponding values at HAL.
@@ -271,7 +290,8 @@ DECLARE_CAMERA_HAL_GETSET(bool, wpc)
 
 DECLARE_CAMERA_HAL_GET(int, address)
 DECLARE_CAMERA_HAL_GET(int, fb_count)
-DECLARE_CAMERA_HAL_GETSET(mp_camera_framesize_t, frame_size)
+DECLARE_CAMERA_HAL_GET(mp_camera_framesize_t, frame_size)
+DECLARE_CAMERA_HAL_SET(mp_int_t, frame_size)
 DECLARE_CAMERA_HAL_GET(camera_grab_mode_t, grab_mode)
 DECLARE_CAMERA_HAL_GET(mp_camera_framesize_t, max_frame_size)
 DECLARE_CAMERA_HAL_GET(mp_camera_pixformat_t, pixel_format)
@@ -279,5 +299,14 @@ DECLARE_CAMERA_HAL_GET(int, pixel_height)
 DECLARE_CAMERA_HAL_GET(int, pixel_width)
 DECLARE_CAMERA_HAL_GET(const char *, sensor_name)
 DECLARE_CAMERA_HAL_GET(bool, supports_jpeg)
+
+#if CONFIG_CAMERA_AF_SUPPORT
+/**
+ * @brief Autofocus of the sensor. Needs to be enabled with CONFIG_CAMERA_AF_SUPPORT.
+ */
+extern void mp_camera_hal_af_init(mp_camera_obj_t *self, bool continuous, mp_int_t timeout_ms);
+extern void mp_camera_hal_af_trigger(mp_camera_obj_t *self);
+extern void mp_camera_hal_af_status(mp_camera_obj_t *self, bool *focused, bool *busy);
+#endif
 
 #endif // MICROPY_INCLUDED_MODCAMERA_H

@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import Final
+from typing import Final, Sequence
 
 class GainCeiling():
     X2: Final[int] = 0    # 2X gain
@@ -39,7 +39,7 @@ class FrameSize():
     XGA: Final[int] = 12
     R320X320: Final[int] = 7
     QVGA: Final[int] = 6
-    R128x128: int = 2
+    R128x128: Final[int] = 2
     QXGA: Final[int] = 19
     VGA: Final[int] = 10
     R96X96: Final[int] = 0
@@ -49,6 +49,7 @@ class FrameSize():
     SXGA: Final[int] = 14
     HQVGA: Final[int] = 4
     QSXGA: Final[int] = 23
+    R2592X1944: Final[int] = 24
     HVGA: Final[int] = 9
     CIF: Final[int] = 8
     HD: Final[int] = 13
@@ -65,7 +66,7 @@ class FrameSize():
 
 class Camera():
     def __init__(self, *,
-                 data_pins: list[int] | None = None,
+                 data_pins: Sequence[int] | None = None,
                  pclk_pin: int | None = None,
                  vsync_pin: int | None = None,
                  href_pin: int | None = None,
@@ -77,11 +78,17 @@ class Camera():
                  reset_pin: int = -1,
                  i2c: object | None = None,
                  pixel_format: int = PixelFormat.RGB565,
-                 frame_size: int = FrameSize.QVGA,
+                 frame_size: int = FrameSize.QQVGA,
                  jpeg_quality: int = 85,
                  fb_count: int = 1,
                  grab_mode: int = GrabMode.WHEN_EMPTY,
-                 init: bool = True) -> None:
+                 init: bool = True,
+                 jpeg_buffer_size: int = 0) -> None:
+        """There is only one camera: creating a new object stops the previous one.
+
+        The pins are optional, if the firmware was built for a specific board. Defaults for the ESP32-S3
+        are fb_count=2 and grab_mode=GrabMode.LATEST. jpeg_buffer_size=0 selects the size automatically.
+        """
         ...
 
     # Properties (read-only)
@@ -120,10 +127,18 @@ class Camera():
         """Get camera sensor name (read-only)."""
         ...
 
+    @property
+    def supports_jpeg(self) -> bool:
+        """True, if the sensor can deliver JPEG images (read-only)."""
+        ...
+
     # Properties (read-write)
     @property
     def frame_size(self) -> int:
-        """Get/set frame size."""
+        """Get/set frame size.
+
+        Restarts the camera, if the frame buffer needs another size. The sensor settings are kept.
+        """
         ...
 
     @frame_size.setter
@@ -186,7 +201,7 @@ class Camera():
 
     @property
     def quality(self) -> int:
-        """Get/set JPEG quality (0-63)."""
+        """Get/set JPEG quality in percent (0-100, higher is better)."""
         ...
 
     @quality.setter
@@ -360,7 +375,10 @@ class Camera():
                    pixel_format: int | None = None,
                    grab_mode: int | None = None,
                    fb_count: int | None = None) -> None:
-        """Reconfigure camera with new settings."""
+        """Restart the camera with a new configuration.
+
+        Values that are not specified and the sensor settings (e.g. vflip) are kept.
+        """
         ...
 
     def init(self) -> None:
@@ -375,12 +393,28 @@ class Camera():
         """Check if a frame is available."""
         ...
 
-    def capture(self) -> memoryview:
-        """Capture a frame and return it as a memoryview."""
+    def capture(self) -> memoryview | None:
+        """Capture a frame and return it as a memoryview or None, if there is no frame within 4 seconds.
+
+        The memoryview is only valid until the next capture, free_buffer, reconfigure or deinit.
+        """
         ...
 
     def free_buffer(self) -> None:
         """Free the frame buffer."""
+        ...
+
+    # Autofocus, only available if the firmware was built with CONFIG_CAMERA_AF_SUPPORT=y
+    def af_init(self, *, continuous: bool = False, timeout_ms: int = 2000) -> None:
+        """Load the autofocus firmware into the sensor (OV5640 only)."""
+        ...
+
+    def af_trigger(self) -> None:
+        """Start focusing once."""
+        ...
+
+    def af_status(self) -> tuple[bool, bool]:
+        """Return (focused, busy)."""
         ...
 
     # Deprecated methods (use properties instead)
@@ -619,4 +653,3 @@ class Camera():
     def get_grab_mode(self) -> int:
         """Deprecated: Use the grab_mode property instead."""
         ...
-

@@ -23,18 +23,36 @@ def test_property_get_pixel_format():
             except Exception:
                 print("\tFailed test for pixel format", Pixel_Format)
 
+def test_reconfigure_keeps_settings():
+    with Camera() as cam:
+        print("Test reconfigure")
+        cam.vflip = True
+        for Frame_Size in (FrameSize.QVGA, FrameSize.VGA, FrameSize.QQVGA):
+            cam.reconfigure(frame_size=Frame_Size)
+            assert cam.frame_size == Frame_Size
+            assert cam.vflip
+            assert cam.capture()
+
+def test_change_frame_size():
+    print("Test change of frame size")
+    for Pixel_Format in (PixelFormat.RGB565, PixelFormat.JPEG):
+        with Camera(pixel_format=Pixel_Format, frame_size=FrameSize.QQVGA) as cam:
+            for Frame_Size in (FrameSize.QVGA, FrameSize.VGA, FrameSize.QQVGA):
+                cam.frame_size = Frame_Size
+                img = cam.capture()
+                assert img
+                if Pixel_Format == PixelFormat.RGB565:
+                    assert len(img) == cam.pixel_width * cam.pixel_height * 2
+
 def test_must_be_initialized():
     with Camera(init=False) as cam:
         print(f"Testing capture without initalization")
         try:
             cam.capture()
             assert False, "Capture should have failed"
-        except Exception as e:
-            if e == "Camera not initialized":
-                assert False, "Capture should have failed"
-            else:
-                assert True
-                
+        except OSError as e:
+            assert e.errno == 2
+
 def test_camera_properties():
     with Camera() as cam:
         print(f"Testing get/set methods")
@@ -54,9 +72,9 @@ def test_camera_properties():
 def test_invalid_settings():
     print(f"Testing invalid settings")
     invalid_settings = [
-        {"xclk_freq": 21000000},
-        {"frame_size": 23},
-        {"pixel_format": 7},
+        {"xclk_freq": 41000000},
+        {"frame_size": 99},
+        {"pixel_format": 99},
         {"jpeg_quality": 101},
         {"jpeg_quality": -1},
         {"grab_mode": 3},
@@ -76,6 +94,8 @@ def test_invalid_settings():
 if __name__ == "__main__":
     test_property_get_frame_size()
     test_property_get_pixel_format()
+    test_reconfigure_keeps_settings()
+    test_change_frame_size()
     test_must_be_initialized()
     test_camera_properties()
     test_invalid_settings()

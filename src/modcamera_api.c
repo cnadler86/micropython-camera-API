@@ -74,9 +74,47 @@ const mp_obj_type_t camera_type;
 // Static camera object to ensure only one instance exists at a time
 static mp_camera_obj_t mp_camera_singleton = { .base = { NULL } };
 
+// The camera must be released on a soft reset. Otherwise it keeps running and blocks the I2C bus and other peripherals.
+// The camera object itself is static, so a small object on the heap with a finaliser is used to get notified.
+typedef struct _camera_guard_obj_t {
+    mp_obj_base_t base;
+} camera_guard_obj_t;
+
+static mp_obj_t camera_guard_del(mp_obj_t self_in) {
+    (void)self_in;
+    MP_STATE_VM(mp_camera_guard) = MP_OBJ_NULL;
+    mp_camera_hal_soft_reset(&mp_camera_singleton);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(camera_guard_del_obj, camera_guard_del);
+
+static const mp_rom_map_elem_t camera_guard_locals_table[] = {
+    { MP_ROM_QSTR(MP_QSTR___del__), MP_ROM_PTR(&camera_guard_del_obj) },
+};
+static MP_DEFINE_CONST_DICT(camera_guard_locals_dict, camera_guard_locals_table);
+
+static MP_DEFINE_CONST_OBJ_TYPE(
+    camera_guard_type,
+    MP_QSTR_Camera,
+    MP_TYPE_FLAG_NONE,
+    locals_dict, &camera_guard_locals_dict
+);
+
+MP_REGISTER_ROOT_POINTER(mp_obj_t mp_camera_guard);
+
+static int8_t check_pin(mp_int_t pin, bool required) {
+    if (pin == -1 && !required) {
+        return -1;
+    }
+    if (pin < 0 || !GPIO_IS_VALID_GPIO(pin)) {
+        mp_raise_msg_varg(&mp_type_ValueError, MP_ERROR_TEXT("invalid pin: %d"), (int)pin);
+    }
+    return pin;
+}
+
 //Constructor
 static mp_obj_t mp_camera_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *all_args) {
-    enum { ARG_data_pins, ARG_pixel_clock_pin, ARG_vsync_pin, ARG_href_pin, ARG_sda_pin, ARG_scl_pin, ARG_xclock_pin, ARG_i2c, ARG_xclock_frequency, ARG_powerdown_pin, ARG_reset_pin, ARG_pixel_format, ARG_frame_size, ARG_jpeg_quality, ARG_fb_count, ARG_grab_mode, ARG_init, NUM_ARGS };
+    enum { ARG_data_pins, ARG_pixel_clock_pin, ARG_vsync_pin, ARG_href_pin, ARG_sda_pin, ARG_scl_pin, ARG_xclock_pin, ARG_i2c, ARG_xclock_frequency, ARG_powerdown_pin, ARG_reset_pin, ARG_pixel_format, ARG_frame_size, ARG_jpeg_quality, ARG_fb_count, ARG_grab_mode, ARG_init, ARG_jpeg_buffer_size, NUM_ARGS };
     static const mp_arg_t allowed_args[] = {
         #ifdef MICROPY_CAMERA_ALL_REQ_PINS_DEFINED
             { MP_QSTR_data_pins, MP_ARG_OBJ | MP_ARG_KW_ONLY , { .u_obj = MP_ROM_NONE } },
@@ -105,46 +143,37 @@ static mp_obj_t mp_camera_make_new(const mp_obj_type_t *type, size_t n_args, siz
         { MP_QSTR_fb_count, MP_ARG_INT | MP_ARG_KW_ONLY, { .u_int = MICROPY_CAMERA_FB_COUNT } },
         { MP_QSTR_grab_mode, MP_ARG_INT | MP_ARG_KW_ONLY, { .u_int = MICROPY_CAMERA_GRAB_MODE } },
         { MP_QSTR_init, MP_ARG_BOOL | MP_ARG_KW_ONLY, { .u_bool = true } },
+        { MP_QSTR_jpeg_buffer_size, MP_ARG_INT | MP_ARG_KW_ONLY, { .u_int = 0 } },
     };
 
     mp_arg_val_t args[MP_ARRAY_SIZE(allowed_args)];
     MP_STATIC_ASSERT(MP_ARRAY_SIZE(allowed_args) == NUM_ARGS);
     mp_arg_parse_all_kw_array(n_args, n_kw, all_args, MP_ARRAY_SIZE(allowed_args), allowed_args, args);
     
-    //TODO: validate inputs
     int8_t data_pins[8];
     mp_obj_t data_pins_obj = args[ARG_data_pins].u_obj;
-    if (data_pins_obj == MP_ROM_NONE) {
-        #ifdef MICROPY_CAMERA_ALL_REQ_PINS_DEFINED
-            if (MICROPY_CAMERA_PIN_D0 != -1) {
-                data_pins[0] = MICROPY_CAMERA_PIN_D0;
-                data_pins[1] = MICROPY_CAMERA_PIN_D1;
-                data_pins[2] = MICROPY_CAMERA_PIN_D2;
-                data_pins[3] = MICROPY_CAMERA_PIN_D3;
-                data_pins[4] = MICROPY_CAMERA_PIN_D4;
-                data_pins[5] = MICROPY_CAMERA_PIN_D5;
-                data_pins[6] = MICROPY_CAMERA_PIN_D6;
-                data_pins[7] = MICROPY_CAMERA_PIN_D7;
-            } else {
-                mp_raise_ValueError(MP_ERROR_TEXT("Specify a valid camera configuration"));
-            }
-        #endif
-    } else {
-        if (!mp_obj_is_type(data_pins_obj, &mp_type_list) && !mp_obj_is_type(data_pins_obj, &mp_type_bytearray)) {
-            mp_raise_TypeError(MP_ERROR_TEXT("data_pins must be a list or bytearray"));
-        }
-        mp_uint_t data_pins_len = mp_obj_get_int(mp_obj_len_maybe(data_pins_obj));
-        if (data_pins_len != 8) {
+    #ifdef MICROPY_CAMERA_ALL_REQ_PINS_DEFINED
+    if (data_pins_obj == mp_const_none) {
+        static const int8_t default_data_pins[8] = {
+            MICROPY_CAMERA_PIN_D0, MICROPY_CAMERA_PIN_D1, MICROPY_CAMERA_PIN_D2, MICROPY_CAMERA_PIN_D3,
+            MICROPY_CAMERA_PIN_D4, MICROPY_CAMERA_PIN_D5, MICROPY_CAMERA_PIN_D6, MICROPY_CAMERA_PIN_D7,
+        };
+        memcpy(data_pins, default_data_pins, sizeof(data_pins));
+    } else
+    #endif
+    {
+        // Any sequence of integers is fine (list, tuple, bytes, bytearray...)
+        if (mp_obj_get_int(mp_obj_len(data_pins_obj)) != 8) {
             mp_raise_ValueError(MP_ERROR_TEXT("data_pins must have 8 elements"));
         }
-        for (mp_uint_t i = 0; i < 8; i++) {
+        for (size_t i = 0; i < 8; i++) {
             mp_obj_t item = mp_obj_subscr(data_pins_obj, MP_OBJ_NEW_SMALL_INT(i), MP_OBJ_SENTINEL);
-            data_pins[i] = mp_obj_get_int(item);
+            data_pins[i] = check_pin(mp_obj_get_int(item), true);
         }
     }
-    int8_t pixel_clock_pin = args[ARG_pixel_clock_pin].u_int;
-    int8_t vsync_pin = args[ARG_vsync_pin].u_int;
-    int8_t href_pin = args[ARG_href_pin].u_int;
+    int8_t pixel_clock_pin = check_pin(args[ARG_pixel_clock_pin].u_int, true);
+    int8_t vsync_pin = check_pin(args[ARG_vsync_pin].u_int, true);
+    int8_t href_pin = check_pin(args[ARG_href_pin].u_int, true);
     
     // Handle I2C configuration: either use I2C object or individual pins
     int8_t sda_pin = -1;
@@ -165,44 +194,32 @@ static mp_obj_t mp_camera_make_new(const mp_obj_type_t *type, size_t n_args, siz
         scl_pin = i2c->scl;
     } else {
         // Use individual pins
-        sda_pin = args[ARG_sda_pin].u_int;
-        scl_pin = args[ARG_scl_pin].u_int;
-        
-        // Validate that pins are provided (if no default pins defined)
-        #ifndef MICROPY_CAMERA_ALL_REQ_PINS_DEFINED
-            if (sda_pin == -1 || scl_pin == -1) {
-                mp_raise_ValueError(MP_ERROR_TEXT("Either i2c object or sda_pin/scl_pin must be specified"));
-            }
-        #endif
+        if (args[ARG_sda_pin].u_int == -1 || args[ARG_scl_pin].u_int == -1) {
+            mp_raise_ValueError(MP_ERROR_TEXT("Either i2c object or sda_pin/scl_pin must be specified"));
+        }
+        sda_pin = check_pin(args[ARG_sda_pin].u_int, true);
+        scl_pin = check_pin(args[ARG_scl_pin].u_int, true);
     }
     
-    int8_t xclock_pin = args[ARG_xclock_pin].u_int;
-    int32_t xclock_frequency = args[ARG_xclock_frequency].u_int;
-    if (xclock_frequency < 1000) {
+    int8_t xclock_pin = check_pin(args[ARG_xclock_pin].u_int, false);
+    mp_int_t xclock_frequency = args[ARG_xclock_frequency].u_int;
+    if (xclock_frequency > 0 && xclock_frequency < 1000) {
         xclock_frequency = xclock_frequency * 1000000;
     }
-    int8_t powerdown_pin = args[ARG_powerdown_pin].u_int;
-    int8_t reset_pin = args[ARG_reset_pin].u_int;
-    mp_camera_pixformat_t pixel_format = args[ARG_pixel_format].u_int;
-    mp_camera_framesize_t frame_size = args[ARG_frame_size].u_int;
-    int8_t jpeg_quality = args[ARG_jpeg_quality].u_int;
-    if ((jpeg_quality < 0) || (jpeg_quality > 100)) {
-        mp_raise_ValueError(MP_ERROR_TEXT("jpeg quality must be in range 0-100"));
-    }
-    int8_t fb_count = args[ARG_fb_count].u_int;
-    mp_camera_grabmode_t grab_mode = args[ARG_grab_mode].u_int;
+    int8_t powerdown_pin = check_pin(args[ARG_powerdown_pin].u_int, false);
+    int8_t reset_pin = check_pin(args[ARG_reset_pin].u_int, false);
     
     // Get static singleton object
     mp_camera_obj_t *self = &mp_camera_singleton;
     
-    if (self->base.type == NULL) {
-        self->base.type = &camera_type;
-    } else {
-        mp_camera_hal_deinit(self);     // Camera already exists, deinit it before reinitializing
+    self->base.type = &camera_type;
+    if (MP_STATE_VM(mp_camera_guard) == MP_OBJ_NULL) {
+        MP_STATE_VM(mp_camera_guard) = MP_OBJ_FROM_PTR(mp_obj_malloc_with_finaliser(camera_guard_obj_t, &camera_guard_type));
     }
 
     mp_camera_hal_construct(self, data_pins, xclock_pin, pixel_clock_pin, vsync_pin, href_pin, powerdown_pin, reset_pin, 
-        sda_pin, scl_pin, i2c_port, xclock_frequency, pixel_format, frame_size, jpeg_quality, fb_count, grab_mode);
+        sda_pin, scl_pin, i2c_port, xclock_frequency, args[ARG_pixel_format].u_int, args[ARG_frame_size].u_int,
+        args[ARG_jpeg_quality].u_int, args[ARG_fb_count].u_int, args[ARG_grab_mode].u_int, args[ARG_jpeg_buffer_size].u_int);
 
     mp_camera_hal_init(self);
 
@@ -243,31 +260,22 @@ static mp_obj_t camera_reconfigure(size_t n_args, const mp_obj_t *pos_args, mp_m
     mp_camera_obj_t *self = MP_OBJ_TO_PTR(pos_args[0]);
     enum { ARG_frame_size, ARG_pixel_format, ARG_grab_mode, ARG_fb_count };
     static const mp_arg_t allowed_args[] = {
-        { MP_QSTR_frame_size, MP_ARG_INT | MP_ARG_KW_ONLY, {.u_obj = MP_ROM_NONE} },
-        { MP_QSTR_pixel_format, MP_ARG_INT | MP_ARG_KW_ONLY, {.u_obj = MP_ROM_NONE} },
-        { MP_QSTR_grab_mode, MP_ARG_INT | MP_ARG_KW_ONLY, {.u_obj = MP_ROM_NONE} },
-        { MP_QSTR_fb_count, MP_ARG_INT | MP_ARG_KW_ONLY, {.u_obj = MP_ROM_NONE} },
+        // These must be objects: the integer 6 (e.g. FrameSize.QVGA) has the same representation as None
+        { MP_QSTR_frame_size, MP_ARG_OBJ | MP_ARG_KW_ONLY, {.u_rom_obj = MP_ROM_NONE} },
+        { MP_QSTR_pixel_format, MP_ARG_OBJ | MP_ARG_KW_ONLY, {.u_rom_obj = MP_ROM_NONE} },
+        { MP_QSTR_grab_mode, MP_ARG_OBJ | MP_ARG_KW_ONLY, {.u_rom_obj = MP_ROM_NONE} },
+        { MP_QSTR_fb_count, MP_ARG_OBJ | MP_ARG_KW_ONLY, {.u_rom_obj = MP_ROM_NONE} },
     };
 
     mp_arg_val_t args[MP_ARRAY_SIZE(allowed_args)];
     mp_arg_parse_all(n_args - 1, pos_args + 1, kw_args, MP_ARRAY_SIZE(allowed_args), allowed_args, args);
 
-    mp_camera_framesize_t frame_size =
-        args[ARG_frame_size].u_obj != MP_ROM_NONE
-        ?  args[ARG_frame_size].u_int
-        : mp_camera_hal_get_frame_size(self);
-    mp_camera_pixformat_t pixel_format =
-        args[ARG_pixel_format].u_obj != MP_ROM_NONE
-        ?  args[ARG_pixel_format].u_int
-        : mp_camera_hal_get_pixel_format(self);
-    mp_camera_grabmode_t grab_mode =
-        args[ARG_grab_mode].u_obj != MP_ROM_NONE
-        ?  args[ARG_grab_mode].u_int
-        : mp_camera_hal_get_grab_mode(self);
-    mp_int_t fb_count =
-        args[ARG_fb_count].u_obj != MP_ROM_NONE
-        ?  args[ARG_fb_count].u_int
-        : mp_camera_hal_get_fb_count(self);
+    #define ARG_OR_CURRENT(name) \
+        (args[ARG_##name].u_obj != mp_const_none ? mp_obj_get_int(args[ARG_##name].u_obj) : (mp_int_t)mp_camera_hal_get_##name(self))
+    mp_int_t frame_size = ARG_OR_CURRENT(frame_size);
+    mp_int_t pixel_format = ARG_OR_CURRENT(pixel_format);
+    mp_int_t grab_mode = ARG_OR_CURRENT(grab_mode);
+    mp_int_t fb_count = ARG_OR_CURRENT(fb_count);
     
     mp_camera_hal_reconfigure(self, frame_size, pixel_format, grab_mode, fb_count);
     return mp_const_none;
@@ -298,11 +306,21 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mp_camera___exit___obj, 4, 4, mp_came
 // Property handler
 static void camera_obj_property(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
     mp_camera_obj_t *self = MP_OBJ_TO_PTR(self_in);
-    if (self->initialized == false) {
+    if (!mp_camera_hal_initialized(self)) {
         if (dest[0] == MP_OBJ_NULL) {
-            dest[1] = MP_OBJ_SENTINEL;
+            // Only the configuration is available, everything else comes from the sensor
+            switch (attr) {
+                case MP_QSTR_pixel_format:
+                case MP_QSTR_grab_mode:
+                case MP_QSTR_fb_count:
+                    break;
+                default:
+                    dest[1] = MP_OBJ_SENTINEL;
+                    return;
+            }
+        } else {
+            mp_raise_msg(&mp_type_AttributeError, MP_ERROR_TEXT("Camera not initialized"));
         }
-        return;
     }
 
     if (dest[0] == MP_OBJ_NULL) {
@@ -329,6 +347,9 @@ static void camera_obj_property(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
                 break;
             case MP_QSTR_sensor_name:
                 dest[0] = mp_obj_new_str_from_cstr(mp_camera_hal_get_sensor_name(self));
+                break;
+            case MP_QSTR_supports_jpeg:
+                dest[0] = mp_obj_new_bool(mp_camera_hal_get_supports_jpeg(self));
                 break;
 
             // Read-write properties
@@ -426,6 +447,7 @@ static void camera_obj_property(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
             case MP_QSTR_pixel_height:
             case MP_QSTR_max_frame_size:
             case MP_QSTR_sensor_name:
+            case MP_QSTR_supports_jpeg:
                 mp_raise_ValueError(MP_ERROR_TEXT("read-only property"));
                 break;
 
@@ -580,6 +602,39 @@ CREATE_GETSET_FUNCTIONS(wpc, mp_obj_new_bool, mp_obj_is_true);
 CREATE_GETSET_FUNCTIONS(raw_gma, mp_obj_new_bool, mp_obj_is_true);
 CREATE_GETSET_FUNCTIONS(lenc, mp_obj_new_bool, mp_obj_is_true);
 
+// Autofocus
+#if CONFIG_CAMERA_AF_SUPPORT
+static mp_obj_t camera_af_init(size_t n_args, const mp_obj_t *pos_args, mp_map_t *kw_args) {
+    enum { ARG_continuous, ARG_timeout_ms };
+    static const mp_arg_t allowed_args[] = {
+        { MP_QSTR_continuous, MP_ARG_BOOL | MP_ARG_KW_ONLY, {.u_bool = false} },
+        { MP_QSTR_timeout_ms, MP_ARG_INT | MP_ARG_KW_ONLY, {.u_int = 2000} },
+    };
+    mp_arg_val_t args[MP_ARRAY_SIZE(allowed_args)];
+    mp_arg_parse_all(n_args - 1, pos_args + 1, kw_args, MP_ARRAY_SIZE(allowed_args), allowed_args, args);
+    if (args[ARG_timeout_ms].u_int <= 0) {
+        mp_raise_ValueError(MP_ERROR_TEXT("timeout_ms must be >0"));
+    }
+    mp_camera_hal_af_init(MP_OBJ_TO_PTR(pos_args[0]), args[ARG_continuous].u_bool, args[ARG_timeout_ms].u_int);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_KW(camera_af_init_obj, 1, camera_af_init);
+
+static mp_obj_t camera_af_trigger(mp_obj_t self_in) {
+    mp_camera_hal_af_trigger(MP_OBJ_TO_PTR(self_in));
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(camera_af_trigger_obj, camera_af_trigger);
+
+static mp_obj_t camera_af_status(mp_obj_t self_in) {
+    bool focused, busy;
+    mp_camera_hal_af_status(MP_OBJ_TO_PTR(self_in), &focused, &busy);
+    mp_obj_t items[2] = { mp_obj_new_bool(focused), mp_obj_new_bool(busy) };
+    return mp_obj_new_tuple(2, items);
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(camera_af_status_obj, camera_af_status);
+#endif
+
 //API-Tables
 static const mp_rom_map_elem_t camera_camera_locals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_reconfigure), MP_ROM_PTR(&camera_reconfigure_obj) },
@@ -591,6 +646,11 @@ static const mp_rom_map_elem_t camera_camera_locals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___del__), MP_ROM_PTR(&mp_camera_deinit_obj) },
     { MP_ROM_QSTR(MP_QSTR___enter__), MP_ROM_PTR(&mp_identity_obj) },
     { MP_ROM_QSTR(MP_QSTR___exit__), MP_ROM_PTR(&mp_camera___exit___obj) },
+    #if CONFIG_CAMERA_AF_SUPPORT
+    { MP_ROM_QSTR(MP_QSTR_af_init), MP_ROM_PTR(&camera_af_init_obj) },
+    { MP_ROM_QSTR(MP_QSTR_af_trigger), MP_ROM_PTR(&camera_af_trigger_obj) },
+    { MP_ROM_QSTR(MP_QSTR_af_status), MP_ROM_PTR(&camera_af_status_obj) },
+    #endif
     { MP_ROM_QSTR(MP_QSTR_get_pixel_format), MP_ROM_PTR(&camera_get_pixel_format_obj) },
     { MP_ROM_QSTR(MP_QSTR_get_grab_mode), MP_ROM_PTR(&camera_get_grab_mode_obj) },
     { MP_ROM_QSTR(MP_QSTR_get_fb_count), MP_ROM_PTR(&camera_get_fb_count_obj) },

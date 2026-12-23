@@ -23,6 +23,7 @@ If you want to play arround with AI, take a look at the [micropython binding for
   - [Freeing the buffer](#freeing-the-buffer)
   - [Is a frame available](#is-frame-available)
   - [Additional methods and examples](#additional-methods-and-examples)
+  - [Autofocus](#autofocus)
   - [I2C Integration](#i2c-integration)
   - [Additional information](#additional-information)
 - [Build your custom firmware](#build-your-custom-firmware)
@@ -96,7 +97,7 @@ cam = Camera(
 
 **Keyword arguments for construction:**
 
-- data_pins: List of data pins
+- data_pins: Sequence with the 8 data pins (D0-D7)
 - pclk_pin: Pixel clock pin
 - vsync_pin: VSYNC pin
 - href_pin: HREF pin
@@ -112,6 +113,9 @@ cam = Camera(
 - fb_count: Frame buffer count
 - grab_mode: Grab mode as GrabMode
 - init: Initialize camera at construction time (default: True)
+- jpeg_buffer_size: Size of a JPEG frame buffer in bytes. The default (0) selects it automatically: width * height / 5, but at least 16 kB. Increase it, if you get `FB-OVF` messages or no image with a high JPEG quality.
+
+There is only one camera, so creating a new camera object stops the previous one. The camera is also stopped on a soft reset.
 
 **Default values:**
 
@@ -137,7 +141,7 @@ The camera initializes when constructing the camera object per default. If you s
 cam.init()
 ```
 
-Note that most of the camera seeting can only be set or aquired after initialization.
+Note that most of the camera settings can only be set or acquired after initialization. Calling `deinit` and `init` restores the default settings of the sensor.
 
 ### Capture image
 
@@ -147,7 +151,9 @@ The general way of capturing an image is calling the `capture` method:
 img = cam.capture()
 ```
 
-Each time you call the method, you will receive a new frame as memoryview.
+Each time you call the method, you will receive a new frame as memoryview or `None`, if there is no frame within 4 seconds.
+The memoryview points to the frame buffer of the driver. Do not use it anymore after the next capture, `free_buffer`, `reconfigure` or `deinit`. Make a copy with `bytes(img)`, if you need it longer.
+Other threads keep running while `capture` waits for a frame. Stopping or reconfiguring the camera from another thread meanwhile raises an `OSError` (EBUSY).
 You can convert it to bytes and free the memoryview buffer, so a new frame can be pushed to it. This will reduce the image latency but need more RAM. (see [freeing the buffer](#freeing-the-buffer))
 
 The probably better way of capturing an image would be in an asyncio-loop:
@@ -156,6 +162,7 @@ The probably better way of capturing an image would be in an asyncio-loop:
 img = await cam.acapture() #To access this method, you need to import from acamera
 ```
 
+It returns `None`, if there is no frame within `timeout_ms` (default: 4000).
 Please consult the [asyncio documentation](https://docs.micropython.org/en/latest/library/asyncio.html), if you have questions on this.
 
 ### Camera reconfiguration
@@ -170,6 +177,10 @@ Keyword arguments for reconfigure
 - pixel_format: Pixel format as PixelFormat(optional)
 - grab_mode: Grab mode as GrabMode (optional)
 - fb_count: Frame buffer count (optional)
+
+Values that you don't specify and the sensor settings you have changed (e.g. `vflip` or `brightness`) are kept. If the reconfiguration fails, you can go back to the previous configuration by calling `init`.
+
+If you only want to change the frame size, you can also use `cam.frame_size = FrameSize.VGA`. The camera restarts automatically, if the frame buffer needs another size.
 
 ### Freeing the buffer
 
@@ -199,7 +210,8 @@ Here are just a few examples:
 ```python
 cam.quality = 90  # The quality goes from 0% to 100%, meaning 100% is the highest but has probably no compression
 print("cam.brightness =", cam.brightness)
-camera.vflip = True #Enable vertical flip
+cam.vflip = True # Enable vertical flip
+print(cam.sensor_name, cam.max_frame_size, cam.supports_jpeg) # Information about the sensor
 ```
 
 See autocompletions in Thonny in order to see the list of methods.
@@ -213,6 +225,16 @@ To get the version of the camera driver used:
 ```python
 import camera
 vers = camera.Version()
+```
+
+### Autofocus
+
+The OV5640 modules with autofocus are supported, if the firmware was built with `CONFIG_CAMERA_AF_SUPPORT=y` (see [customize additional camera settings](#customize-additional-camera-settings)). It is not part of the precompiled firmware images.
+
+```python
+cam.af_init()     # Loads the autofocus firmware into the sensor. Use continuous=True to focus all the time
+cam.af_trigger()  # Focus once
+focused, busy = cam.af_status()
 ```
 
 ### I2C Integration
@@ -251,9 +273,15 @@ cam = camera.Camera(sda_pin=21, scl_pin=22, ...)
 # Use the first method if you need to share I2C
 ```
 
+Please note:
+
+- In this mode the camera uses the I2C port 1. Do not create `machine.I2C(1)` meanwhile, use port 0 for other devices.
+- When sharing the bus, do not create the same `machine.I2C` object again while the camera is running. Call `cam.deinit()` first, otherwise MicroPython reboots the board.
+- Sharing the bus requires that MicroPython and the camera driver use the same I2C driver of the ESP-IDF. This is the case for MicroPython v1.29.0 with ESP-IDF v5.5.2 or newer.
+
 ### Additional information
 
-The firmware images support the following cameras out of the box, but is therefore big: OV7670, OV7725, OV2640, OV3660, OV5640, NT99141, GC2145, GC032A, GC0308, BF3005, BF20A6, SC030IOT
+The firmware images support the following cameras out of the box, but is therefore big: OV7670, OV7725, OV2640, OV3640, OV3660, OV5640, NT99141, GC2145, GC032A, GC0308, BF3005, BF20A6, SC030IOT, HM1055, HM0360, MEGA_CCM
 
 ## Build your custom firmware
 
@@ -331,7 +359,11 @@ Example for Xiao sense:
 
 #### Customize additional camera settings
 
-If you want to customize additional camera setting or reduce the firmware size by removing support for unused camera sensors, then take a look at the kconfig file of the esp32-camera driver and specify these on the sdkconfig file of your board.
+If you want to customize additional camera setting or reduce the firmware size by removing support for unused camera sensors, then take a look at the kconfig file of the esp32-camera driver and specify these on the sdkconfig file of your board. You can also write them to a separate file and pass it to the build script:
+
+```bash
+echo "CONFIG_CAMERA_AF_SUPPORT=y" > camera.conf && ./build.sh path/to/micropython -k camera.conf
+```
 
 #### (Optional) Add the mp_jpeg module
 
@@ -339,7 +371,7 @@ If you also want to include the [mp_jpeg module](https://github.com/cnadler86/mp
 
 ### Build the API
 
-To build the project, just use the buils script with the path to your micropython folder:
+To build the project, just use the build script with the path to your micropython folder:
 
 ```bash
 ./build.sh path/to/micropython -i path/to/esp-idf-v5.5.4 -b ESP32_GENERIC_S3 -v SPIRAM_OCT
@@ -347,6 +379,16 @@ To build the project, just use the buils script with the path to your micropytho
 
 Use `./build.sh -h` to see all available options.
 If you experience problems, visit [MicroPython external C modules](https://docs.micropython.org/en/latest/develop/cmodules.html).
+
+### Test the API without hardware
+
+The API can be tested on Linux with the unix port of MicroPython and a simulated camera driver:
+
+```bash
+tests/host/run.sh path/to/micropython
+```
+
+If you have a board with a camera, run `tests/esp32_test.py` on it.
 
 ## Notes
 
