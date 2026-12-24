@@ -306,20 +306,17 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mp_camera___exit___obj, 4, 4, mp_came
 // Property handler
 static void camera_obj_property(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
     mp_camera_obj_t *self = MP_OBJ_TO_PTR(self_in);
-    if (!mp_camera_hal_initialized(self)) {
-        if (dest[0] == MP_OBJ_NULL) {
-            // Only the configuration is available, everything else comes from the sensor
-            switch (attr) {
-                case MP_QSTR_pixel_format:
-                case MP_QSTR_grab_mode:
-                case MP_QSTR_fb_count:
-                    break;
-                default:
-                    dest[1] = MP_OBJ_SENTINEL;
-                    return;
-            }
-        } else {
-            mp_raise_msg(&mp_type_AttributeError, MP_ERROR_TEXT("Camera not initialized"));
+    if (dest[0] == MP_OBJ_NULL && !mp_camera_hal_initialized(self)) {
+        // Only the configuration is available, everything else comes from the sensor.
+        // The setters check this on their own, so a subclass can still store its own attributes.
+        switch (attr) {
+            case MP_QSTR_pixel_format:
+            case MP_QSTR_grab_mode:
+            case MP_QSTR_fb_count:
+                break;
+            default:
+                dest[1] = MP_OBJ_SENTINEL;
+                return;
         }
     }
 

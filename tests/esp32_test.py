@@ -1,4 +1,6 @@
+import asyncio
 import time
+import acamera
 from camera import Camera, FrameSize, PixelFormat
 
 def test_property_get_frame_size():
@@ -11,17 +13,24 @@ def test_property_get_frame_size():
         assert cam.get_pixel_height() == 480
 
 def test_property_get_pixel_format():
+    # Which formats are supported depends on the sensor
     with Camera() as cam:
         print("Test pixel format")
-        for Pixel_Format_Name in dir(PixelFormat):
-            Pixel_Format = getattr(PixelFormat, Pixel_Format_Name)
+        for name in dir(PixelFormat):
+            if name.startswith("_"):
+                continue
+            Pixel_Format = getattr(PixelFormat, name)
+            previous = cam.get_pixel_format()
             try:
-                if Pixel_Format_Name.startswith("_") or Pixel_Format_Name.startswith("RGB888"):
-                    continue
                 cam.reconfigure(pixel_format=Pixel_Format)
+            except OSError:
+                print("\tNot supported by the sensor:", name)
+                assert Pixel_Format not in (PixelFormat.RGB565, PixelFormat.YUV422, PixelFormat.GRAYSCALE)
+                # The camera has to continue with the previous format
+                assert cam.get_pixel_format() == previous
+            else:
                 assert cam.get_pixel_format() == Pixel_Format
-            except Exception:
-                print("\tFailed test for pixel format", Pixel_Format)
+            assert cam.capture(), name
 
 def test_reconfigure_keeps_settings():
     with Camera() as cam:
@@ -44,6 +53,12 @@ def test_change_frame_size():
                 if Pixel_Format == PixelFormat.RGB565:
                     assert len(img) == cam.pixel_width * cam.pixel_height * 2
 
+def test_acapture():
+    print("Test acapture")
+    with acamera.Camera(pixel_format=PixelFormat.JPEG, frame_size=FrameSize.VGA) as cam:
+        for _ in range(5):
+            assert bytes(asyncio.run(cam.acapture())[:2]) == b"\xff\xd8"
+
 def test_must_be_initialized():
     with Camera(init=False) as cam:
         print(f"Testing capture without initalization")
@@ -65,9 +80,10 @@ def test_camera_properties():
                     get_method = getattr(cam, name)
                     try:
                         set_method(1)
-                        assert get_method() == 1
-                    except Exception:
-                        print("\tFailed test for property", prop_name)
+                    except ValueError:
+                        print("\tNot supported by the sensor:", prop_name)
+                    else:
+                        assert get_method() == 1, prop_name
 
 def test_invalid_settings():
     print(f"Testing invalid settings")
@@ -87,16 +103,19 @@ def test_invalid_settings():
             print("testing",param,"=",invalid_value)
             time.sleep_ms(Delay)
             with Camera(**{param: invalid_value}) as cam:
-                print(f"\tFailed test for {param} with value {invalid_value}")
-        except Exception as e:
+                pass
+        except ValueError:
             time.sleep_ms(Delay)
+        else:
+            assert False, f"{param} = {invalid_value} was accepted"
 
 if __name__ == "__main__":
     test_property_get_frame_size()
     test_property_get_pixel_format()
     test_reconfigure_keeps_settings()
     test_change_frame_size()
+    test_acapture()
     test_must_be_initialized()
     test_camera_properties()
     test_invalid_settings()
-
+    print("All tests passed")

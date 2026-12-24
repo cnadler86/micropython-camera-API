@@ -200,6 +200,7 @@ static esp_err_t start_autofocus(mp_camera_obj_t *self) {
 #endif
 
 // Restart the driver with a new configuration, but keep the sensor settings of the user.
+// If the new configuration does not work, continue with the old one.
 static void restart_camera(mp_camera_obj_t *self, const camera_config_t *config) {
     const camera_config_t old_config = self->camera_config;
     const camera_status_t status = esp_camera_sensor_get()->status;
@@ -210,17 +211,21 @@ static void restart_camera(mp_camera_obj_t *self, const camera_config_t *config)
     check_esp_err(esp_camera_deinit());
 
     self->camera_config = *config;
-    esp_err_t err = init_camera(self);
+    const esp_err_t err = init_camera(self);
     if (err != ESP_OK) {
-        // Keep the last working configuration, so the user can recover by calling init()
         self->camera_config = old_config;
-        check_esp_err(err);
+        if (init_camera(self) != ESP_OK) {
+            ESP_LOGE(TAG, "Failed to restore the previous configuration");
+            check_esp_err(err);
+        }
     }
     restore_settings(self, settings, &status);
     #if CONFIG_CAMERA_AF_SUPPORT
-    if (self->af_enabled) {
-        check_esp_err(start_autofocus(self));
-    }
+    const esp_err_t af_err = self->af_enabled ? start_autofocus(self) : ESP_OK;
+    #endif
+    check_esp_err(err);
+    #if CONFIG_CAMERA_AF_SUPPORT
+    check_esp_err(af_err);
     #endif
 }
 

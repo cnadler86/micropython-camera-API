@@ -378,6 +378,7 @@ class Camera():
         """Restart the camera with a new configuration.
 
         Values that are not specified and the sensor settings (e.g. vflip) are kept.
+        If it fails, an OSError is raised and the camera continues with the previous configuration.
         """
         ...
 

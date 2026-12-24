@@ -178,7 +178,7 @@ Keyword arguments for reconfigure
 - grab_mode: Grab mode as GrabMode (optional)
 - fb_count: Frame buffer count (optional)
 
-Values that you don't specify and the sensor settings you have changed (e.g. `vflip` or `brightness`) are kept. If the reconfiguration fails, you can go back to the previous configuration by calling `init`.
+Values that you don't specify and the sensor settings you have changed (e.g. `vflip` or `brightness`) are kept. If the reconfiguration fails (e.g. because the sensor does not support the pixel format), an `OSError` is raised and the camera continues with the previous configuration.
 
 If you only want to change the frame size, you can also use `cam.frame_size = FrameSize.VGA`. The camera restarts automatically, if the frame buffer needs another size.
 
@@ -393,6 +393,8 @@ If you have a board with a camera, run `tests/esp32_test.py` on it.
 ## Notes
 
 - For ESP32, do not use sizes above QVGA when not JPEG. The performance of the ESP32-S series has significantly improved, but JPEG mode always gives better frame rates.
+- If you get no image with big frame sizes and a non-JPEG format, reduce the clock to `xclk_freq=10000000`. An OV2640 on an ESP32-S3 needs this for RGB565 with XGA, HD and UXGA.
+- `FrameSize.R320X320` does not work with the OV2640 (limitation of the esp32-camera driver v2.2.0).
 - The OV5640 pinout is compatible with boards designed for the OV2640 but the voltage supply is too high for the internal 1.5V regulator, so the camera overheats unless a heat sink is applied. For recording purposes the OV5640 should only be used with an ESP32S3 board. Frame sizes above FHD framesize should only be used for still images due to memory limitations.
 - If your target board is a ESP32, I recommend using IDF >= 5.2, since older versions may lead to IRAM overflow during build. Alternatively you can modify your sdkconfig-file (see [issue #1](https://github.com/cnadler86/micropython-camera-API/issues/1)).
 - The driver requires PSRAM to be installed and activated.

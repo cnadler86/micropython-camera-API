@@ -56,8 +56,16 @@ def test_reconfigure_invalid_values():
 
 def test_recover_from_failed_reconfigure():
     cam = Camera(frame_size=FrameSize.VGA)
+    cam.vflip = True
+    # The camera continues with the previous configuration
     mock.control(0, False, 0)
     raises(OSError, cam.reconfigure, frame_size=FrameSize.UXGA)
+    assert cam.frame_size == FrameSize.VGA and cam.vflip
+    assert cam.capture()
+    # The previous configuration does not work anymore either
+    mock.control(0, False, 0, 2)
+    raises(OSError, cam.reconfigure, frame_size=FrameSize.UXGA)
+    assert raises(OSError, cam.capture).errno == errno.ENOENT
     cam.init()
     assert cam.frame_size == FrameSize.VGA
     assert cam.capture()
@@ -126,10 +134,24 @@ def test_uninitialized():
     assert cam.pixel_format == PixelFormat.JPEG
     assert not hasattr(cam, "vflip")
     assert "capture" in dir(cam)
-    raises(AttributeError, setattr, cam, "vflip", True)
+    assert raises(OSError, setattr, cam, "vflip", True).errno == errno.ENOENT
+    raises(AttributeError, setattr, cam, "unknown", True)
     assert raises(OSError, cam.capture).errno == errno.ENOENT
     cam.init()
     assert cam.capture()
+
+
+def test_subclass():
+    class Sub(Camera):
+        def __init__(self):
+            super().__init__(init=False)
+            self.name = "sub"
+
+    cam = Sub()
+    assert cam.name == "sub"
+    cam.init()
+    cam.set_vflip(True)
+    assert cam.vflip is True and cam.capture()
 
 
 def test_capture():
@@ -181,6 +203,10 @@ def test_acamera():
     assert bytes(asyncio.run(cam.acapture())) == b"\xff\xd8\xff\xd9"
     mock.control(0, True, -1)
     assert asyncio.run(cam.acapture(timeout_ms=20)) is None
+    mock.control(0, False, -1)
+    with acamera.Camera() as cam:
+        assert asyncio.run(cam.acapture())
+    assert not mock.state()["running"]
 
 
 failed = 0

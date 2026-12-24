@@ -52,7 +52,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ inputs.release_tag || github.ref }}
           submodules: recursive
@@ -93,7 +93,7 @@ jobs:
       # Cache ESP-IDF dependencies and MicroPython
       - name: Cache ESP-IDF and MicroPython
         id: cache_esp_idf
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           lookup-only: true
           path: |
@@ -179,7 +179,7 @@ jobs:
     steps:
       # Cache ESP-IDF dependencies and MicroPython
       - name: Cache ESP-IDF and MicroPython
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/esp-idf/
@@ -191,7 +191,7 @@ jobs:
           fail-on-cache-miss: true
 
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ inputs.release_tag || github.ref }}
           submodules: recursive
@@ -204,6 +204,16 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y git wget flex bison gperf python3 python3-pip python3-venv cmake ninja-build ccache libffi-dev libssl-dev dfu-util libusb-1.0-0 build-essential pkg-config
+
+      # Development builds use the master branch of MicroPython, so do not name them like the release
+      - name: Get MicroPython version
+        run: |
+          if [ "$IS_RELEASE" == "true" ]; then
+            MPY_VERSION="$MPY_RELEASE"
+          else
+            MPY_VERSION=$(awk '/define MICROPY_VERSION_MAJOR/ {a=$3} /define MICROPY_VERSION_MINOR/ {b=$3} /define MICROPY_VERSION_MICRO/ {c=$3} /define MICROPY_VERSION_PRERELEASE/ {p=$3} END {print "v" a "." b "." c (p ? "-preview" : "")}' ~/micropython/py/mpconfig.h)
+          fi
+          echo "MPY_VERSION=${MPY_VERSION}" >> "$GITHUB_ENV"
 
       # Build MicroPython for each board
       - name: Build MicroPython
@@ -241,12 +251,12 @@ jobs:
           cd ~/micropython/ports/esp32/build-${BUILD_TARGET}
           python ../makeimg.py sdkconfig bootloader/bootloader.bin partition_table/partition-table.bin micropython.bin firmware.bin micropython.uf2
           mkdir -p ~/artifacts
-          mv ~/micropython/ports/esp32/build-${BUILD_TARGET}/firmware.bin ~/artifacts/firmware-${MPY_RELEASE}-${FW_NAME}.bin
+          mv ~/micropython/ports/esp32/build-${BUILD_TARGET}/firmware.bin ~/artifacts/firmware-${MPY_VERSION}-${FW_NAME}.bin
 
       - name: Upload firmware artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: mpy_cam-${{ env.MPY_RELEASE }}-${{ env.FW_NAME }}
+          name: mpy_cam-${{ env.MPY_VERSION }}-${{ env.FW_NAME }}
           path: ~/artifacts/*.bin
           retention-days: 5
 
@@ -260,13 +270,13 @@ jobs:
       MPY_RELEASE: ${{ needs.setup-environment.outputs.mpy_release }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           ref: ${{ inputs.release_tag || github.ref }}
 
       - name: Download firmware artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: mpy_cam-*
           path: release-assets

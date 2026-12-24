@@ -17,7 +17,7 @@ static struct {
     camera_config_t config;
     sensor_t sensor;
     camera_fb_t fb;
-    int inits, deinits, restarts_until_failure, delay_ms, af_inits;
+    int inits, deinits, restarts_until_failure, failures, delay_ms, af_inits;
     bool no_frame;
 } mock = { .restarts_until_failure = -1 };
 
@@ -54,7 +54,12 @@ esp_err_t esp_camera_init(const camera_config_t *config) {
         return ESP_ERR_INVALID_STATE;
     }
     mock.inits++;
-    if (mock.restarts_until_failure >= 0 && mock.restarts_until_failure-- == 0) {
+    if (mock.restarts_until_failure > 0) {
+        mock.restarts_until_failure--;
+    } else if (mock.restarts_until_failure == 0) {
+        if (--mock.failures <= 0) {
+            mock.restarts_until_failure = -1;
+        }
         return ESP_ERR_NO_MEM;
     }
     mock.running = true;
@@ -140,13 +145,15 @@ static mp_obj_t mock_state(void) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(mock_state_obj, mock_state);
 
-static mp_obj_t mock_control(mp_obj_t delay_ms, mp_obj_t no_frame, mp_obj_t restarts_until_failure) {
-    mock.delay_ms = mp_obj_get_int(delay_ms);
-    mock.no_frame = mp_obj_is_true(no_frame);
-    mock.restarts_until_failure = mp_obj_get_int(restarts_until_failure);
+// control(delay_ms, no_frame, restarts_until_failure, failures=1)
+static mp_obj_t mock_control(size_t n_args, const mp_obj_t *args) {
+    mock.delay_ms = mp_obj_get_int(args[0]);
+    mock.no_frame = mp_obj_is_true(args[1]);
+    mock.restarts_until_failure = mp_obj_get_int(args[2]);
+    mock.failures = n_args > 3 ? mp_obj_get_int(args[3]) : 1;
     return mp_const_none;
 }
-static MP_DEFINE_CONST_FUN_OBJ_3(mock_control_obj, mock_control);
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mock_control_obj, 3, 4, mock_control);
 
 // Does the same as the esp32 port on a soft reset. The heap is not usable afterwards, so it exits.
 static mp_obj_t mock_soft_reset(void) {

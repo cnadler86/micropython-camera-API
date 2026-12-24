@@ -13,8 +13,12 @@ class Camera(_Camera):
     that delegate to the get_*/set_* methods which are in locals_dict and work correctly.
     
     See: https://github.com/micropython/micropython/issues/18592
+    This can be removed, as soon as https://github.com/micropython/micropython/pull/18594 is released.
     """
     
+    def __enter__(self):
+        return self # The inherited method returns the native object, which has no acapture
+
     async def acapture(self, timeout_ms=4000):
         """Return the next frame or None, if there is no frame within timeout_ms (like capture)."""
         self.free_buffer() # Free the buffer so the camera task grabs a new frame
