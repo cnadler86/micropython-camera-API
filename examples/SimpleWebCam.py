@@ -66,18 +66,19 @@ def handle_client(client):
         request = client.recv(1024).decode()
         if 'GET /stream' in request:
             response = b'HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=frame\r\n\r\n'
-            client.send(response)
+            client.sendall(response)
             cam.init()
-            while cam:
+            while True:
                 frame = cam.capture()
                 if frame:
-                    client.send(b'--frame\r\n')
-                    client.send(b'Content-Type: image/jpeg\r\n\r\n' + frame + b'\r\n')
+                    client.sendall(b'--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n' % len(frame))
+                    client.sendall(frame) # Send the frame without copying it
+                    client.sendall(b'\r\n')
                 else:
                     break
         else:
             response = 'HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n' + html
-            client.send(response.encode())
+            client.sendall(response.encode())
     except OSError as e:
         print('Error:', e)
     finally:

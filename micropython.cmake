@@ -17,15 +17,20 @@ target_include_directories(usermod_mp_camera INTERFACE
     ${jpeg_dir}/include
 )
 
-#     # Set MP_CAMERA_DRIVER_VERSION if available
-#     if(EXISTS "${ESP32_CAMERA_MANAGED_DIR}/idf_component.yml")
-#         file(READ "${ESP32_CAMERA_MANAGED_DIR}/idf_component.yml" _camera_component_yml)
-#         string(REGEX MATCH "version: ([0-9]+\\.[0-9]+(\\.[0-9]+)?)" _ ${_camera_component_yml})
-#         if(CMAKE_MATCH_1)
-#             set(MP_CAMERA_DRIVER_VERSION "${CMAKE_MATCH_1}")
-#             message(STATUS "Found esp32-camera version: ${MP_CAMERA_DRIVER_VERSION}")
-#         endif()
-#     endif()
+# Get the version of the camera driver from the submodule, if it is not specified
+if(NOT MP_CAMERA_DRIVER_VERSION)
+    execute_process(
+        COMMAND git describe --tags --always --dirty
+        WORKING_DIRECTORY ${camera_dir}
+        OUTPUT_VARIABLE MP_CAMERA_DRIVER_VERSION
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+    )
+    if(NOT MP_CAMERA_DRIVER_VERSION)
+        set(MP_CAMERA_DRIVER_VERSION "unknown")
+    endif()
+endif()
+message(STATUS "esp32-camera version: ${MP_CAMERA_DRIVER_VERSION}")
 
 # Check if MP_JPEG_DIR is set or if mp_jpeg directory exists two levels up
 if(DEFINED MP_JPEG_DIR AND EXISTS "${MP_JPEG_DIR}")
@@ -52,12 +57,9 @@ if (MICROPY_CAMERA_MODEL)
     )
 endif()
 
-# Define MP_CAMERA_DRIVER_VERSION if specified
-if (MP_CAMERA_DRIVER_VERSION)
-    target_compile_definitions(usermod_mp_camera INTERFACE 
-        MP_CAMERA_DRIVER_VERSION=\"${MP_CAMERA_DRIVER_VERSION}\"
-    )
-endif()
+target_compile_definitions(usermod_mp_camera INTERFACE 
+    MP_CAMERA_DRIVER_VERSION=\"${MP_CAMERA_DRIVER_VERSION}\"
+)
 
 # Camera module strings are not suitable for compression and cause size increase
 target_compile_definitions(usermod_mp_camera INTERFACE 

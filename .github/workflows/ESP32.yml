@@ -15,19 +15,56 @@ on:
       - 'v*'
     paths:
       - 'src/**'
+      - 'tests/host/**'
+      - 'esp32-camera'
+      - 'micropython.cmake'
+      - 'CMakeLists.txt'
+      - 'idf_component.yml'
+      - 'manifest.py'
       - '.github/workflows/*.yml'
   pull_request:
     branches:
       - master
     paths:
       - 'src/**'
+      - 'tests/host/**'
+      - 'esp32-camera'
+      - 'micropython.cmake'
+      - 'CMakeLists.txt'
+      - 'idf_component.yml'
+      - 'manifest.py'
       - '.github/workflows/*.yml'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  IDF_VERSION: v5.5.4
+  # Releases are built with the latest MicroPython release, everything else with its master branch
+  IS_RELEASE: ${{ github.ref == 'refs/heads/master' || github.ref_type == 'tag' || inputs.release_tag != '' }}
+
 jobs:
+  # Test the API with a simulated driver
+  host-test:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+          submodules: recursive
+
+      - name: Run host tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          MPY_RELEASE=$(gh api repos/micropython/micropython/releases/latest --jq .tag_name)
+          git clone --depth 1 --branch "$MPY_RELEASE" https://github.com/micropython/micropython.git ~/micropython
+          tests/host/run.sh ~/micropython
+
   setup-environment:
     runs-on: ubuntu-24.04
     permissions:
@@ -36,6 +73,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     outputs:
       mpy_release: ${{ steps.mpy-release.outputs.tag_name }}
+      cache_key: ${{ steps.mpy-release.outputs.cache_key }}
     steps:
      # Get the latest MicroPython release
       - name: Get MicroPython latest release
@@ -44,11 +82,18 @@ jobs:
           MPY_RELEASE=$(gh api repos/micropython/micropython/releases/latest --jq .tag_name)
           echo "MPY_RELEASE=${MPY_RELEASE}" >> $GITHUB_ENV
           echo "tag_name=${MPY_RELEASE}" >> $GITHUB_OUTPUT
+          # Do not mix up releases with the master branch of MicroPython, which is updated once a week
+          if [ "$IS_RELEASE" == "true" ]; then
+            MPY_VERSION="${MPY_RELEASE}"
+          else
+            MPY_VERSION="master-$(date +%G-%V)"
+          fi
+          echo "cache_key=mpy-${MPY_VERSION}-idf-${IDF_VERSION}" >> $GITHUB_OUTPUT
 
       # Cache ESP-IDF dependencies and MicroPython
       - name: Cache ESP-IDF and MicroPython
         id: cache_esp_idf
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           lookup-only: true
           path: |
@@ -57,8 +102,7 @@ jobs:
             !~/.espressif/dist/
             ~/.cache/pip/
             ~/micropython/
-          key: mpy-${{ env.MPY_RELEASE }}
-          restore-keys: mpy-
+          key: ${{ steps.mpy-release.outputs.cache_key }}
 
       # Install ESP-IDF dependencies (if not cached)
       - name: Install dependencies
@@ -73,7 +117,7 @@ jobs:
         if: steps.cache_esp_idf.outputs.cache-hit != 'true'
         run: |
           cd ~
-          if [ "${{ github.ref }}" == "refs/heads/master" ] || [ "${{ github.ref_type }}" == "tag" ]; then
+          if [ "$IS_RELEASE" == "true" ]; then
             echo "Master or release tag detected - cloning MicroPython release: $MPY_RELEASE"
             git clone --depth 1 --branch ${{ env.MPY_RELEASE }} https://github.com/micropython/micropython.git
           else
@@ -92,7 +136,7 @@ jobs:
         if: steps.cache_esp_idf.outputs.cache-hit != 'true'
         run: |
           cd ~
-          git clone --depth 1 --branch v5.5.4 https://github.com/espressif/esp-idf.git
+          git clone --depth 1 --branch $IDF_VERSION https://github.com/espressif/esp-idf.git
           git -C esp-idf submodule update --init --recursive --filter=tree:0
           cd esp-idf
           ./install.sh all
@@ -135,7 +179,7 @@ jobs:
     steps:
       # Cache ESP-IDF dependencies and MicroPython
       - name: Cache ESP-IDF and MicroPython
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/esp-idf/
@@ -143,18 +187,33 @@ jobs:
             !~/.espressif/dist/
             ~/.cache/pip/
             ~/micropython/
-          key: mpy-${{ env.MPY_RELEASE }}
-          restore-keys: mpy-
+          key: ${{ needs.setup-environment.outputs.cache_key }}
+          fail-on-cache-miss: true
 
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.release_tag || github.ref }}
           submodules: recursive
+
+      # The version of the driver is taken from its tags
+      - name: Get tags of the camera driver
+        run: git -C esp32-camera fetch --quiet --depth 1 origin 'refs/tags/*:refs/tags/*'
 
       - name: Install ESP-IDF dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y git wget flex bison gperf python3 python3-pip python3-venv cmake ninja-build ccache libffi-dev libssl-dev dfu-util libusb-1.0-0 build-essential pkg-config
+
+      # Development builds use the master branch of MicroPython, so do not name them like the release
+      - name: Get MicroPython version
+        run: |
+          if [ "$IS_RELEASE" == "true" ]; then
+            MPY_VERSION="$MPY_RELEASE"
+          else
+            MPY_VERSION=$(awk '/define MICROPY_VERSION_MAJOR/ {a=$3} /define MICROPY_VERSION_MINOR/ {b=$3} /define MICROPY_VERSION_MICRO/ {c=$3} /define MICROPY_VERSION_PRERELEASE/ {p=$3} END {print "v" a "." b "." c (p ? "-preview" : "")}' ~/micropython/py/mpconfig.h)
+          fi
+          echo "MPY_VERSION=${MPY_VERSION}" >> "$GITHUB_ENV"
 
       # Build MicroPython for each board
       - name: Build MicroPython
@@ -162,8 +221,6 @@ jobs:
           cd ${{ github.workspace }}
           cd ..
           git clone https://github.com/cnadler86/mp_jpeg.git
-          # cd ~/esp32-camera
-          # CAM_DRIVER=$(git describe --tags --always --dirty)
           cd ~/micropython/ports/esp32
           source ~/esp-idf/export.sh
 
@@ -194,27 +251,32 @@ jobs:
           cd ~/micropython/ports/esp32/build-${BUILD_TARGET}
           python ../makeimg.py sdkconfig bootloader/bootloader.bin partition_table/partition-table.bin micropython.bin firmware.bin micropython.uf2
           mkdir -p ~/artifacts
-          mv ~/micropython/ports/esp32/build-${BUILD_TARGET}/firmware.bin ~/artifacts/firmware-${MPY_RELEASE}-${FW_NAME}.bin
+          mv ~/micropython/ports/esp32/build-${BUILD_TARGET}/firmware.bin ~/artifacts/firmware-${MPY_VERSION}-${FW_NAME}.bin
 
       - name: Upload firmware artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: mpy_cam-${{ env.MPY_RELEASE }}-${{ env.FW_NAME }}
+          name: mpy_cam-${{ env.MPY_VERSION }}-${{ env.FW_NAME }}
           path: ~/artifacts/*.bin
           retention-days: 5
 
   publish-release:
-    needs: build
+    needs: [setup-environment, host-test, build]
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && startsWith(inputs.release_tag, 'v'))
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    env:
+      MPY_RELEASE: ${{ needs.setup-environment.outputs.mpy_release }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.release_tag || github.ref }}
 
       - name: Download firmware artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: mpy_cam-*
           path: release-assets
@@ -230,6 +292,22 @@ jobs:
           unique_asset_count=$(find release-assets -maxdepth 1 -type f -name '*.bin' -printf '%f\n' | sort -u | wc -l)
           test "$asset_count" -gt 0
           test "$asset_count" -eq "$unique_asset_count"
+          previous_tag=$(git describe --tags --abbrev=0 "${RELEASE_TAG}^")
+          generated_notes=$(gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
+            --method POST \
+            -f tag_name="$RELEASE_TAG" \
+            -f previous_tag_name="$previous_tag" \
+            --jq .body)
+          release_notes=$(cat <<EOF
+          ## MicroPython Camera API $RELEASE_TAG
+
+          Prebuilt ESP32 firmware for MicroPython $MPY_RELEASE across $asset_count supported board variants.
+
+          Firmware assets are named by MicroPython version and board/camera configuration.
+
+          $generated_notes
+          EOF
+          )
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             if old_assets=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' | grep -E '^firmware-v[^/]+-\.bin$'); then
               while IFS= read -r asset; do
@@ -237,9 +315,12 @@ jobs:
               done <<< "$old_assets"
             fi
             gh release upload "$RELEASE_TAG" release-assets/*.bin --clobber
+            gh release edit "$RELEASE_TAG" \
+              --title "MicroPython Camera API $RELEASE_TAG" \
+              --notes "$release_notes"
           else
             gh release create "$RELEASE_TAG" release-assets/*.bin \
               --title "MicroPython Camera API $RELEASE_TAG" \
-              --generate-notes \
+              --notes "$release_notes" \
               --verify-tag
           fi

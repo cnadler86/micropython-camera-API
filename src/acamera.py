@@ -1,4 +1,5 @@
 import asyncio
+import time
 from camera import Camera as _Camera
 from camera import FrameSize, PixelFormat, GainCeiling, GrabMode
 
@@ -12,12 +13,20 @@ class Camera(_Camera):
     that delegate to the get_*/set_* methods which are in locals_dict and work correctly.
     
     See: https://github.com/micropython/micropython/issues/18592
+    This can be removed, as soon as https://github.com/micropython/micropython/pull/18594 is released.
     """
     
-    async def acapture(self):
+    def __enter__(self):
+        return self # The inherited method returns the native object, which has no acapture
+
+    async def acapture(self, timeout_ms=4000):
+        """Return the next frame or None, if there is no frame within timeout_ms (like capture)."""
         self.free_buffer() # Free the buffer so the camera task grabs a new frame
+        start = time.ticks_ms()
         while not self.frame_available():
-            await asyncio.sleep(0) # Yield control to the event loop
+            if time.ticks_diff(time.ticks_ms(), start) >= timeout_ms:
+                return None
+            await asyncio.sleep_ms(1) # Yield control to the event loop without spinning
         return self.capture()
     
     # Workaround: Define properties that delegate to get_/set_ methods
@@ -204,5 +213,5 @@ class Camera(_Camera):
     @lenc.setter
     def lenc(self, value):
         self.set_lenc(value)
-    
+
 __all__ = ['Camera', 'FrameSize', 'PixelFormat', 'GainCeiling', 'GrabMode']
