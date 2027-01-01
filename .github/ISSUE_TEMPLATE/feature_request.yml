@@ -1,0 +1,28 @@
+name: Feature request
+description: Suggest a new board, sensor, or enhancement
+labels:
+  - enhancement
+assignees:
+  - cnadler86
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary / Motivation
+      description: What board, sensor, or enhancement would you like and why?
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Proposed behavior / API or hardware details
+      description: Describe the expected behavior, API shape, pinout, or hardware datasheet links.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Add any other context, references, or screenshots.
+    validations:
+      required: false
