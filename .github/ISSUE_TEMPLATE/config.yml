@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions & Discussions
+    url: https://github.com/cnadler86/micropython-camera-API/discussions
+    about: Ask general questions, get setup help, or discuss ideas in GitHub Discussions.

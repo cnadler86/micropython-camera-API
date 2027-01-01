@@ -1,0 +1,73 @@
+name: Bug report
+description: Report a bug in micropython-camera-API
+labels:
+  - bug
+assignees:
+  - cnadler86
+body:
+  - type: checkboxes
+    id: prechecks
+    attributes:
+      label: Pre-submission checklist
+      description: Please verify the following before opening a bug report.
+      options:
+        - label: I read the README/documentation and searched previous issues.
+          required: true
+        - label: I disconnected any other peripherals from the board and retried without them.
+          required: true
+  - type: input
+    id: board
+    attributes:
+      label: Board
+      description: Which board are you using?
+      placeholder: "e.g. ESP32-S3 XIAO, AI-Thinker ESP32-CAM, Freenove ESP32-S3 CAM"
+    validations:
+      required: true
+  - type: input
+    id: sensor
+    attributes:
+      label: Camera sensor
+      description: Which camera module/sensor is connected?
+      placeholder: "e.g. OV2640, OV5640"
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Firmware / Driver, MicroPython & ESP-IDF version
+      description: Please list the exact versions you are running.
+      placeholder: "e.g. v2.2.0, MicroPython v1.29.0, ESP-IDF v5.5.4"
+    validations:
+      required: true
+  - type: dropdown
+    id: build_type
+    attributes:
+      label: Build type
+      options:
+        - Precompiled firmware from Releases
+        - Self-compiled
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the bug & expected behavior
+      description: Provide a clear description of what happened and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal code to reproduce
+      description: Share the smallest script that reproduces the issue.
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Serial output / traceback / logs
+      description: Paste any relevant serial output, traceback, or error logs.
+      render: text
+    validations:
+      required: false
