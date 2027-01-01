@@ -694,6 +694,62 @@ static void mp_camera_hal_print(const mp_print_t *print, mp_obj_t self_in, mp_pr
     }
 }
 
+// Buffer in the internal RAM. The heap of MicroPython is in the PSRAM, but the SD card driver writes data
+// from there sector by sector, which is very slow.
+typedef struct _dma_buffer_obj_t {
+    mp_obj_base_t base;
+    size_t len;
+    void *buf;
+} dma_buffer_obj_t;
+
+static mp_obj_t dma_buffer_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *args) {
+    mp_arg_check_num(n_args, n_kw, 1, 1, false);
+    mp_int_t len = mp_obj_get_int(args[0]);
+    if (len <= 0) {
+        mp_raise_ValueError(MP_ERROR_TEXT("size must be >0"));
+    }
+    dma_buffer_obj_t *self = mp_obj_malloc_with_finaliser(dma_buffer_obj_t, type);
+    self->len = 0;
+    self->buf = mp_camera_hal_dma_alloc(len);
+    if (!self->buf) {
+        mp_raise_type(&mp_type_MemoryError);
+    }
+    self->len = len;
+    return MP_OBJ_FROM_PTR(self);
+}
+
+static mp_int_t dma_buffer_get_buffer(mp_obj_t self_in, mp_buffer_info_t *bufinfo, mp_uint_t flags) {
+    (void)flags;
+    dma_buffer_obj_t *self = MP_OBJ_TO_PTR(self_in);
+    bufinfo->buf = self->buf;
+    bufinfo->len = self->len;
+    bufinfo->typecode = 'B';
+    return 0;
+}
+
+static mp_obj_t dma_buffer_del(mp_obj_t self_in) {
+    dma_buffer_obj_t *self = MP_OBJ_TO_PTR(self_in);
+    mp_camera_hal_dma_free(self->buf);
+    self->buf = NULL;
+    self->len = 0;
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(dma_buffer_del_obj, dma_buffer_del);
+
+static const mp_rom_map_elem_t dma_buffer_locals_table[] = {
+    { MP_ROM_QSTR(MP_QSTR___del__), MP_ROM_PTR(&dma_buffer_del_obj) },
+};
+static MP_DEFINE_CONST_DICT(dma_buffer_locals_dict, dma_buffer_locals_table);
+
+static MP_DEFINE_CONST_OBJ_TYPE(
+    dma_buffer_type,
+    MP_QSTR_DMABuffer,
+    MP_TYPE_FLAG_NONE,
+    make_new, dma_buffer_make_new,
+    buffer, dma_buffer_get_buffer,
+    locals_dict, &dma_buffer_locals_dict
+);
+
 //API module definition
 #define MP_CREATE_CONST_TYPE(type, typename, ...) \
     MP_DEFINE_CONST_OBJ_TYPE(typename##_type, \
@@ -729,6 +785,7 @@ static const mp_rom_map_elem_t camera_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_FrameSize), MP_ROM_PTR(&mp_camera_frame_size_type) },
     { MP_ROM_QSTR(MP_QSTR_GainCeiling), MP_ROM_PTR(&mp_camera_gainceiling_type) },
     { MP_ROM_QSTR(MP_QSTR_GrabMode), MP_ROM_PTR(&mp_camera_grab_mode_type) },
+    { MP_ROM_QSTR(MP_QSTR_DMABuffer), MP_ROM_PTR(&dma_buffer_type) },
     #ifdef MP_CAMERA_DRIVER_VERSION
         { MP_ROM_QSTR(MP_QSTR_Version), MP_ROM_PTR(&mp_camera_driver_version_obj) },
     #endif

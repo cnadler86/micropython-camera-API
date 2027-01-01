@@ -28,6 +28,16 @@ class Camera(_Camera):
                 return None
             await asyncio.sleep_ms(1) # Yield control to the event loop without spinning
         return self.capture()
+
+    async def arecord(self, file, duration_ms=None, fps=None):
+        """Record an MP4 video until duration_ms is over (None: until the task is cancelled) and return the number of frames."""
+        import mp4
+        with mp4.open_camera(self, file, fps) as video:
+            start = time.ticks_ms()
+            while duration_ms is None or time.ticks_diff(time.ticks_ms(), start) < duration_ms:
+                mp4.write_frame(video, await self.acapture())
+                await asyncio.sleep_ms(0) # acapture does not yield, if there is already a new frame
+        return video.frames
     
     # Workaround: Define properties that delegate to get_/set_ methods
     # These methods are in locals_dict and work correctly with subclasses

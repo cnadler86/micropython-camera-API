@@ -17,6 +17,8 @@ static struct {
     camera_config_t config;
     sensor_t sensor;
     camera_fb_t fb;
+    int pll_multiplier;
+    uint8_t regs[0x10000];
     int inits, deinits, restarts_until_failure, failures, delay_ms, af_inits;
     bool no_frame;
 } mock = { .restarts_until_failure = -1 };
@@ -39,8 +41,35 @@ SETTER(exposure_ctrl, aec)
 SETTER(aec_value, aec_value)
 SETTER(vflip, vflip)
 
+static int mock_set_pll(sensor_t *sensor, int bypass, int mul, int sys, int root, int pre, int seld5, int pclken, int pclk) {
+    mock.pll_multiplier = mul;
+    return 0;
+}
+
+static int mock_set_reg(sensor_t *sensor, int reg, int mask, int value) {
+    mock.regs[reg] = (mock.regs[reg] & ~mask) | (value & mask);
+    return 0;
+}
+
+static int mock_get_reg(sensor_t *sensor, int reg, int mask) {
+    return (mask > 0xFF ? mock.regs[reg] << 8 | mock.regs[reg + 1] : mock.regs[reg]) & mask;
+}
+
+static void mock_set_timing(sensor_t *sensor) {
+    const resolution_info_t *size = &resolution[sensor->status.framesize];
+    sensor->status.binning = size->width <= 1280;
+    const int line = sensor->status.binning ? 2060 : 2844;
+    const int lines = sensor->status.binning ? 984 : 1968;
+    mock.pll_multiplier = 200;
+    mock.regs[0x380C] = line >> 8;
+    mock.regs[0x380D] = line & 0xFF;
+    mock.regs[0x380E] = lines >> 8;
+    mock.regs[0x380F] = lines & 0xFF;
+}
+
 static int mock_set_framesize(sensor_t *sensor, framesize_t framesize) {
     sensor->status.framesize = framesize;
+    mock_set_timing(sensor);
     return 0;
 }
 
@@ -63,15 +92,21 @@ esp_err_t esp_camera_init(const camera_config_t *config) {
         return ESP_ERR_NO_MEM;
     }
     mock.running = true;
+    memset(mock.regs, 0, sizeof(mock.regs));
+    mock.regs[0x460B] = 0x37;
     mock.config = *config;
     memset(&mock.sensor, 0, sizeof(mock.sensor));
     mock.sensor.id.PID = OV5640_PID;
     mock.sensor.status.framesize = MIN(config->frame_size, FRAMESIZE_QSXGA);
+    mock_set_timing(&mock.sensor);
     mock.sensor.status.quality = config->jpeg_quality;
     mock.sensor.status.aec = 1;
     mock.sensor.status.aec_value = 42;
     mock.sensor.set_framesize = mock_set_framesize;
     mock.sensor.set_quality = mock_set_quality;
+    mock.sensor.set_pll = mock_set_pll;
+    mock.sensor.set_reg = mock_set_reg;
+    mock.sensor.get_reg = mock_get_reg;
     mock.sensor.set_contrast = mock_set_contrast;
     mock.sensor.set_brightness = mock_set_brightness;
     mock.sensor.set_exposure_ctrl = mock_set_exposure_ctrl;
@@ -141,6 +176,7 @@ static mp_obj_t mock_state(void) {
     STORE(quality, mock.sensor.status.quality);
     STORE(jpeg_buffer_size, mock.config.jpeg_buffer_size);
     STORE(d0, mock.config.pin_d0);
+    STORE(pll_multiplier, mock.pll_multiplier);
     return dict;
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(mock_state_obj, mock_state);
@@ -155,6 +191,12 @@ static mp_obj_t mock_control(size_t n_args, const mp_obj_t *args) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mock_control_obj, 3, 4, mock_control);
 
+// reg(address) returns the 16 bit value of two registers of the sensor
+static mp_obj_t mock_reg(mp_obj_t reg) {
+    return mp_obj_new_int(mock_get_reg(NULL, mp_obj_get_int(reg), 0xFFFF));
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mock_reg_obj, mock_reg);
+
 // Does the same as the esp32 port on a soft reset. The heap is not usable afterwards, so it exits.
 static mp_obj_t mock_soft_reset(void) {
     gc_sweep_all();
@@ -166,6 +208,7 @@ static const mp_rom_map_elem_t mock_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_camera_mock) },
     { MP_ROM_QSTR(MP_QSTR_state), MP_ROM_PTR(&mock_state_obj) },
     { MP_ROM_QSTR(MP_QSTR_control), MP_ROM_PTR(&mock_control_obj) },
+    { MP_ROM_QSTR(MP_QSTR_reg), MP_ROM_PTR(&mock_reg_obj) },
     { MP_ROM_QSTR(MP_QSTR_soft_reset), MP_ROM_PTR(&mock_soft_reset_obj) },
 };
 static MP_DEFINE_CONST_DICT(mock_globals, mock_globals_table);

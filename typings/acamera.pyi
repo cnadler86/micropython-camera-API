@@ -1,3 +1,4 @@
+from typing import BinaryIO
 from camera import Camera as _Camera
 from camera import FrameSize, PixelFormat, GainCeiling, GrabMode
 
@@ -7,6 +8,13 @@ class Camera(_Camera):
         
         Yields control back to the event loop while waiting for a frame to become available.
         Returns None, if there is no frame within timeout_ms.
+        """
+        ...
+
+    async def arecord(self, file: str | BinaryIO, duration_ms: int | None = None, fps: float | None = None) -> int:
+        """Record an MP4 video until duration_ms is over (None: until the task is cancelled).
+
+        Returns the number of frames. The camera must use PixelFormat.JPEG.
         """
         ...
 

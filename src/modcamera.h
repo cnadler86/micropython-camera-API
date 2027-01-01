@@ -86,6 +86,17 @@ defined (MICROPY_CAMERA_PIN_PCLK) && defined (MICROPY_CAMERA_PIN_VSYNC) && defin
 #define MICROPY_CAMERA_JPEG_QUALITY (85)
 #endif
 
+// System clock of the OV5640 in MHz for JPEG on the ESP32-S3: 50-84 or 0 to keep the settings of the driver.
+// The frame rate is proportional to it. 84 MHz is needed for the 15 FPS of the full sensor from the datasheet.
+#ifndef MICROPY_CAMERA_OV5640_SYSCLK
+#define MICROPY_CAMERA_OV5640_SYSCLK (84)
+#endif
+// The same for the frame sizes with binning (e.g. up to HD). A higher clock reduces the exposure time. In low light,
+// this needs so much gain that the colors get wrong.
+#ifndef MICROPY_CAMERA_OV5640_SYSCLK_BINNING
+#define MICROPY_CAMERA_OV5640_SYSCLK_BINNING (60)
+#endif
+
 typedef pixformat_t  hal_camera_pixformat_t;
 typedef framesize_t  hal_camera_framesize_t;
 typedef camera_grab_mode_t hal_camera_grabmode_t;
@@ -221,6 +232,21 @@ extern mp_obj_t mp_camera_hal_frame_available(mp_camera_obj_t *self);
  * @param self Pointer to the camera object.
  */
 extern void mp_camera_hal_free_buffer(mp_camera_obj_t *self);
+
+/**
+ * @brief Allocates memory that can be used for DMA transfers (e.g. to an SD card).
+ * 
+ * @param size Size in bytes.
+ * @return Pointer to the memory or NULL.
+ */
+extern void *mp_camera_hal_dma_alloc(size_t size);
+
+/**
+ * @brief Frees memory allocated with mp_camera_hal_dma_alloc.
+ * 
+ * @param ptr Pointer to the memory (can be NULL).
+ */
+extern void mp_camera_hal_dma_free(void *ptr);
 
 /**
  * @brief Table mapping pixel formats API to their corresponding values at HAL.

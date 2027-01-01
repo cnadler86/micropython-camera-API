@@ -1,6 +1,8 @@
 import asyncio
+import os
 import time
 import acamera
+import mp4
 from camera import Camera, FrameSize, PixelFormat
 
 def test_property_get_frame_size():
@@ -59,6 +61,17 @@ def test_acapture():
         for _ in range(5):
             assert bytes(asyncio.run(cam.acapture())[:2]) == b"\xff\xd8"
 
+def test_record():
+    print("Test video recording")
+    name = "test_video.mp4"
+    try:
+        with acamera.Camera(pixel_format=PixelFormat.JPEG, frame_size=FrameSize.QVGA) as cam:
+            for frames in (mp4.record(cam, name, duration_ms=1000, fps=5), asyncio.run(cam.arecord(name, duration_ms=1000, fps=5))):
+                assert 2 <= frames <= 6, frames
+            assert os.stat(name)[6] > 1000
+    finally:
+        os.remove(name)
+
 def test_must_be_initialized():
     with Camera(init=False) as cam:
         print(f"Testing capture without initalization")
@@ -115,6 +128,7 @@ if __name__ == "__main__":
     test_reconfigure_keeps_settings()
     test_change_frame_size()
     test_acapture()
+    test_record()
     test_must_be_initialized()
     test_camera_properties()
     test_invalid_settings()

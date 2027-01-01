@@ -27,6 +27,7 @@
 
 #include "modcamera.h"
 #include "esp_err.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "py/mpthread.h"
 
@@ -162,6 +163,94 @@ static size_t get_jpeg_buffer_size(mp_camera_obj_t *self, mp_camera_framesize_t 
     return MAX(size, JPEG_BUFFER_MIN_SIZE);
 }
 
+#if CONFIG_IDF_TARGET_ESP32S3 && MICROPY_CAMERA_OV5640_SYSCLK
+MP_STATIC_ASSERT(MICROPY_CAMERA_OV5640_SYSCLK >= 50 && MICROPY_CAMERA_OV5640_SYSCLK <= 84);
+MP_STATIC_ASSERT(MICROPY_CAMERA_OV5640_SYSCLK_BINNING >= 50 && MICROPY_CAMERA_OV5640_SYSCLK_BINNING <= 84);
+
+// Analog settings of the OV5640 for the readout without binning, from the driver of Linux. The esp32-camera driver
+// keeps the default values, which give a purple and green tint at a high gain.
+static const struct { uint16_t reg; uint8_t value; } ov5640_analog_regs[] = {
+    { 0x3630, 0x36 }, { 0x3631, 0x0E }, { 0x3632, 0xE2 }, { 0x3633, 0x12 }, { 0x3634, 0x40 }, { 0x3635, 0x13 },
+    { 0x3636, 0x03 }, { 0x3620, 0x52 }, { 0x3621, 0xE0 }, { 0x3622, 0x01 }, { 0x3703, 0x5A }, { 0x3704, 0xA0 },
+    { 0x3705, 0x1A }, { 0x370B, 0x60 }, { 0x3715, 0x78 }, { 0x3717, 0x01 }, { 0x371B, 0x20 }, { 0x3731, 0x12 },
+    { 0x3901, 0x0A }, { 0x3905, 0x02 }, { 0x3906, 0x10 }, { 0x3618, 0x04 }, { 0x3612, 0x29 }, { 0x3708, 0x21 },
+    { 0x3709, 0x12 }, { 0x370C, 0x00 }, { 0x4005, 0x1A },
+};
+
+static int ov5640_write(sensor_t *sensor, int reg, int value) {
+    return sensor->set_reg(sensor, reg, 0xFF, value);
+}
+
+static int ov5640_write16(sensor_t *sensor, int reg, int value) {
+    return ov5640_write(sensor, reg, value >> 8) | ov5640_write(sensor, reg + 1, value & 0xFF);
+}
+
+// The driver limits the automatic exposure to 984 lines for every frame size. That is only half of the light
+// for the full sensor. The steps of the exposure must match the flicker of lamps (100 or 120 Hz).
+static int ov5640_set_exposure_limits(sensor_t *sensor, int sysclk_mhz) {
+    const int line_length = sensor->get_reg(sensor, 0x380C, 0xFFFF);
+    const int max_lines = sensor->get_reg(sensor, 0x380E, 0xFFFF) - 4;
+    if (line_length <= 0 || max_lines <= 0) {
+        return -1;
+    }
+    const int step_50hz = sysclk_mhz * 1000000 / (line_length * 100);
+    const int step_60hz = sysclk_mhz * 1000000 / (line_length * 120);
+    return ov5640_write16(sensor, 0x3A02, max_lines) | ov5640_write16(sensor, 0x3A14, max_lines)
+        | ov5640_write16(sensor, 0x3A08, step_50hz) | ov5640_write(sensor, 0x3A0E, max_lines / step_50hz)
+        | ov5640_write16(sensor, 0x3A0A, step_60hz) | ov5640_write(sensor, 0x3A0D, max_lines / step_60hz);
+}
+
+static bool is_ov5640_jpeg(mp_camera_obj_t *self) {
+    sensor_t *sensor = esp_camera_sensor_get();
+    return sensor->id.PID == OV5640_PID && self->camera_config.pixel_format == PIXFORMAT_JPEG
+        && sensor->set_pll && sensor->set_reg && sensor->get_reg;
+}
+
+// The driver runs the PLL of the OV5640 with 1800-2000 MHz (valid are 500-1000 MHz), but the sensor only with
+// 45-50 MHz. In addition, the sensor skips every second frame without binning or with a vertical flip.
+// This has to be called after every change of the frame size, because the driver sets the PLL there.
+static void tune_ov5640(mp_camera_obj_t *self) {
+    if (!is_ov5640_jpeg(self)) {
+        return;
+    }
+    sensor_t *sensor = esp_camera_sensor_get();
+    int xclk = self->camera_config.xclk_freq_hz;
+    if (self->camera_config.pin_xclk >= 0) {
+        xclk = 160000000 / (160000000 / xclk); // XCLK is divided from 160 MHz by an integer
+    }
+    // SYSCLK = XCLK / 2 (pre divider) * multiplier / 1 (system divider) * 2 / 5 (10 bit mode) / 4
+    const int sysclk = sensor->status.binning ? MICROPY_CAMERA_OV5640_SYSCLK_BINNING : MICROPY_CAMERA_OV5640_SYSCLK;
+    const int multiplier = sysclk * 20000000LL / xclk;
+    if (multiplier > 252) {
+        ESP_LOGW(TAG, "XCLK is too slow for the full frame rate of the OV5640");
+        return;
+    }
+    // PCLK = SYSCLK / 4. The value of register 0x460B is from the driver of Linux (JPEG FIFO)
+    int err = sensor->set_pll(sensor, 0, multiplier, 1, 0, 2, 2, 1, 4);
+    err |= ov5640_write(sensor, 0x460B, 0x35);
+    err |= ov5640_set_exposure_limits(sensor, sysclk);
+    if (!sensor->status.binning) {
+        for (size_t i = 0; i < MP_ARRAY_SIZE(ov5640_analog_regs); i++) {
+            err |= ov5640_write(sensor, ov5640_analog_regs[i].reg, ov5640_analog_regs[i].value);
+        }
+    }
+    if (err != 0) {
+        ESP_LOGW(TAG, "Failed to configure the OV5640");
+    }
+    // Frames that were started before the change can be damaged
+    for (size_t i = 0; i <= self->camera_config.fb_count; i++) {
+        camera_fb_t *fb = esp_camera_fb_get();
+        if (!fb) {
+            break;
+        }
+        esp_camera_fb_return(fb);
+    }
+}
+#else
+#define is_ov5640_jpeg(self) (false)
+#define tune_ov5640(self)
+#endif
+
 static esp_err_t init_camera(mp_camera_obj_t *self) {
     // The config keeps the values of the API, so translate them for the driver
     camera_config_t config = self->camera_config;
@@ -174,6 +263,7 @@ static esp_err_t init_camera(mp_camera_obj_t *self) {
         self->allocated_jpeg_size = config.jpeg_buffer_size;
         // The driver limits the frame size to the maximum of the sensor
         self->camera_config.frame_size = esp_camera_sensor_get()->status.framesize;
+        tune_ov5640(self);
     }
     return err;
 }
@@ -405,6 +495,14 @@ void mp_camera_hal_free_buffer(mp_camera_obj_t *self) {
     }
 }
 
+void *mp_camera_hal_dma_alloc(size_t size) {
+    return heap_caps_malloc(size, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+}
+
+void mp_camera_hal_dma_free(void *ptr) {
+    heap_caps_free(ptr);
+}
+
 const mp_rom_map_elem_t mp_camera_hal_pixel_format_table[] = {
     { MP_ROM_QSTR(MP_QSTR_JPEG),            MP_ROM_INT((mp_uint_t)PIXFORMAT_JPEG) },
     { MP_ROM_QSTR(MP_QSTR_YUV422),          MP_ROM_INT((mp_uint_t)PIXFORMAT_YUV422) },
@@ -511,10 +609,17 @@ void mp_camera_hal_set_frame_size(mp_camera_obj_t *self, mp_int_t frame_size) {
         esp_camera_return_all();
         self->captured_buffer = NULL;
     }
+    const bool binning = sensor->status.binning;
     if (sensor->set_framesize(sensor, config.frame_size) < 0) {
         mp_raise_ValueError(MP_ERROR_TEXT("Invalid setting for frame_size"));
     }
+    if (is_ov5640_jpeg(self) && sensor->status.binning != binning) {
+        // The analog settings are different, so start again with the default values
+        restart_camera(self, &config);
+        return;
+    }
     self->camera_config.frame_size = config.frame_size;
+    tune_ov5640(self);
 }
 
 int mp_camera_hal_get_quality(mp_camera_obj_t * self) {

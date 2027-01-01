@@ -19,6 +19,7 @@ If you want to play arround with AI, take a look at the [micropython binding for
   - [Creating a camera object](#creating-a-camera-object)
   - [Initializing the camera](#initializing-the-camera)
   - [Capture image](#capture-image)
+  - [Record video](#record-video)
   - [Camera reconfiguration](#camera-reconfiguration)
   - [Freeing the buffer](#freeing-the-buffer)
   - [Is a frame available](#is-frame-available)
@@ -164,6 +165,60 @@ img = await cam.acapture() #To access this method, you need to import from acame
 
 It returns `None`, if there is no frame within `timeout_ms` (default: 4000).
 Please consult the [asyncio documentation](https://docs.micropython.org/en/latest/library/asyncio.html), if you have questions on this.
+
+### Record video
+
+The `mp4` module records the JPEG frames of the camera to an MP4 file:
+
+```python
+import mp4
+from camera import Camera, FrameSize, PixelFormat
+
+cam = Camera(pixel_format=PixelFormat.JPEG, frame_size=FrameSize.VGA)
+frames = mp4.record(cam, "/sd/video.mp4", duration_ms=10000)
+```
+
+- duration_ms: Length of the recording (default: record until Ctrl-C)
+- fps: Limit the frame rate, e.g. to save space (default: as fast as the camera and the storage allow)
+
+With asyncio, other tasks run between the frames. Without `duration_ms` it records until the task is cancelled:
+
+```python
+task = asyncio.create_task(cam.arecord("/sd/video.mp4")) # To access this method, you need to import from acamera
+...
+task.cancel()
+```
+
+If you need more control, e.g. to stop with a button, write the frames on your own:
+
+```python
+with mp4.MP4Writer("/sd/video.mp4", cam.pixel_width, cam.pixel_height) as video:
+    while button.value(): # Until the button is pressed
+        video.write(cam.capture())
+```
+
+Please note:
+
+- The video is Motion JPEG without audio, because most ESP32 chips have no hardware to encode H.264. VLC and ffmpeg can play it, but QuickTime and web browsers usually cannot. Convert it for them on your computer, which also makes it much smaller: `ffmpeg -i video.mp4 -c:v libx264 -pix_fmt yuv420p converted.mp4`
+- Do not change the frame size or pixel format during a recording.
+- Every frame is stored with its real capture time, so the video has the correct speed even if the storage is too slow for all frames. Use an SD card for anything longer than a few seconds.
+- The SD card must be formatted as FAT32. Cards with more than 32 GB usually come with exFAT, which MicroPython does not support.
+- The index of the video is written at the end. If the power fails before that, the video cannot be played, but the frames can be recovered except for about the last 5 seconds: `ffmpeg -f mjpeg -framerate 25 -i video.mp4 -c copy recovered.mp4`
+- A video cannot be larger than 4 GB.
+- During a recording, 16 kB of the internal RAM are used as buffer for the SD card. If they are not available (or with a firmware older than this module), it still works, but the SD card is much slower.
+- For frame sizes from HD, use the SD card with a clock of 40 MHz, e.g. `SDCard(..., freq=40000000)`. A lower `jpeg_quality` also helps, if the card is too slow.
+
+Frame rates measured with an ESP32-S3, an OV5640 (xclk_freq = 20MHz, fb_count = 2) and an SD card in 1-bit mode at 40 MHz:
+
+| Frame Size | Camera | Recording (jpeg_quality = 85%) | Recording (jpeg_quality = 70%) |
+|------------|--------|--------------------------------|--------------------------------|
+| VGA        | 29.6   | 28.7                           |                                |
+| SVGA       | 29.6   | 29.2                           |                                |
+| HD         | 30.5   | 29.9                           |                                |
+| UXGA       | 15.0   | 12.6                           | 14.6                           |
+| FHD        | 19.8   | 11.5                           | 13.7                           |
+
+For JPEG with the OV5640 on an ESP32-S3, this module changes the clock of the sensor, because the frame rate is much lower with the settings of the esp32-camera driver (e.g. 4.5 FPS for UXGA). Define `MICROPY_CAMERA_OV5640_SYSCLK_BINNING` in your mpconfigboard.h to change it for the frame sizes up to HD: 84 gives about 40 FPS, but needs a lot of light. With `MICROPY_CAMERA_OV5640_SYSCLK` = 0, the settings of the driver are used.
 
 ### Camera reconfiguration
 

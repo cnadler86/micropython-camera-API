@@ -64,6 +64,16 @@ class FrameSize():
         ...
 
 
+class DMABuffer():
+    """Buffer in the internal RAM, that supports the buffer protocol: memoryview(DMABuffer(size)).
+
+    Writing files to an SD card is much faster from there than from the normal heap in the PSRAM.
+    Keep a reference to the object as long as a memoryview of it is used.
+    """
+    def __init__(self, size: int) -> None:
+        ...
+
+
 class Camera():
     def __init__(self, *,
                  data_pins: Sequence[int] | None = None,
