@@ -91,8 +91,8 @@ defined (MICROPY_CAMERA_PIN_PCLK) && defined (MICROPY_CAMERA_PIN_VSYNC) && defin
 #ifndef MICROPY_CAMERA_OV5640_SYSCLK
 #define MICROPY_CAMERA_OV5640_SYSCLK (84)
 #endif
-// The same for the frame sizes with binning (e.g. up to HD). A higher clock reduces the exposure time. In low light,
-// this needs so much gain that the colors get wrong.
+// The same for the frame sizes with binning (e.g. up to HD). The colors are wrong with a much higher clock, even in
+// good light: dark areas get a red tint at 84 MHz.
 #ifndef MICROPY_CAMERA_OV5640_SYSCLK_BINNING
 #define MICROPY_CAMERA_OV5640_SYSCLK_BINNING (60)
 #endif

@@ -208,17 +208,21 @@ Please note:
 - During a recording, 16 kB of the internal RAM are used as buffer for the SD card. If they are not available (or with a firmware older than this module), it still works, but the SD card is much slower.
 - For frame sizes from HD, use the SD card with a clock of 40 MHz, e.g. `SDCard(..., freq=40000000)`. A lower `jpeg_quality` also helps, if the card is too slow.
 
-Frame rates measured with an ESP32-S3, an OV5640 (xclk_freq = 20MHz, fb_count = 2) and an SD card in 1-bit mode at 40 MHz:
+Frame rates measured with an ESP32-S3, an OV5640 (xclk_freq = 20MHz, fb_count = 2, jpeg_quality = 85%) and an SD card in 1-bit mode at 40 MHz:
 
-| Frame Size | Camera | Recording (jpeg_quality = 85%) | Recording (jpeg_quality = 70%) |
-|------------|--------|--------------------------------|--------------------------------|
-| VGA        | 29.6   | 28.7                           |                                |
-| SVGA       | 29.6   | 29.2                           |                                |
-| HD         | 30.5   | 29.9                           |                                |
-| UXGA       | 15.0   | 12.6                           | 14.6                           |
-| FHD        | 19.8   | 11.5                           | 13.7                           |
+| Frame Size | Camera | Recording in good light | Recording in low light |
+|------------|--------|-------------------------|------------------------|
+| VGA        | 29.6   | 29.2                    | 28.7                   |
+| SVGA       | 29.6   | 29.2                    | 29.2                   |
+| HD         | 30.5   | 30.4                    | 29.9                   |
+| UXGA       | 15.0   | 14.7                    | 12.6                   |
+| FHD        | 19.8   | 19.5                    | 11.5                   |
 
-For JPEG with the OV5640 on an ESP32-S3, this module changes the clock of the sensor, because the frame rate is much lower with the settings of the esp32-camera driver (e.g. 4.5 FPS for UXGA). Define `MICROPY_CAMERA_OV5640_SYSCLK_BINNING` in your mpconfigboard.h to change it for the frame sizes up to HD: 84 gives about 40 FPS, but needs a lot of light. With `MICROPY_CAMERA_OV5640_SYSCLK` = 0, the settings of the driver are used.
+Images with a lot of noise are up to three times larger, so the SD card can be too slow for UXGA and FHD in low light.
+
+The OV5640 gets warm while it is running. In low light, this adds noise and a yellow tint to UXGA within about 30 seconds (the larger frame sizes probably behave the same). HD stays stable. Use a heat sink or call `cam.deinit()` between the recordings, if you need the larger frame sizes in low light.
+
+For JPEG with the OV5640 on an ESP32-S3, this module changes the clock of the sensor, because the frame rate is much lower with the settings of the esp32-camera driver (e.g. 4.5 FPS for UXGA). Define `MICROPY_CAMERA_OV5640_SYSCLK_BINNING` in your mpconfigboard.h to change it for the frame sizes up to HD: 84 gives about 40 FPS, but the colors are wrong (e.g. a red tint in dark areas). With `MICROPY_CAMERA_OV5640_SYSCLK` = 0, the settings of the driver are used.
 
 ### Camera reconfiguration
 

@@ -136,6 +136,7 @@ def test_ov5640_clock():
             Camera(pixel_format=PixelFormat.JPEG, xclk_freq=xclk, frame_size=size)
             pll = real / 2 * clock()[0]
             assert 500 <= pll <= 10 * sysclk + 0.1, (xclk, pll)
+        assert mock.reg(0x4005) >> 8 == 0x1A and mock.reg(0x302C) >> 8 == 0x02
     # The exposure can use the whole frame, in steps of 1/100 s (295 lines)
     cam = Camera(pixel_format=PixelFormat.JPEG, frame_size=FrameSize.UXGA)
     assert mock.reg(0x3A02) == mock.reg(0x3A14) == 1964

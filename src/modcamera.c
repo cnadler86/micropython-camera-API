@@ -174,7 +174,7 @@ static const struct { uint16_t reg; uint8_t value; } ov5640_analog_regs[] = {
     { 0x3636, 0x03 }, { 0x3620, 0x52 }, { 0x3621, 0xE0 }, { 0x3622, 0x01 }, { 0x3703, 0x5A }, { 0x3704, 0xA0 },
     { 0x3705, 0x1A }, { 0x370B, 0x60 }, { 0x3715, 0x78 }, { 0x3717, 0x01 }, { 0x371B, 0x20 }, { 0x3731, 0x12 },
     { 0x3901, 0x0A }, { 0x3905, 0x02 }, { 0x3906, 0x10 }, { 0x3618, 0x04 }, { 0x3612, 0x29 }, { 0x3708, 0x21 },
-    { 0x3709, 0x12 }, { 0x370C, 0x00 }, { 0x4005, 0x1A },
+    { 0x3709, 0x12 }, { 0x370C, 0x00 },
 };
 
 static int ov5640_write(sensor_t *sensor, int reg, int value) {
@@ -229,6 +229,10 @@ static void tune_ov5640(mp_camera_obj_t *self) {
     int err = sensor->set_pll(sensor, 0, multiplier, 1, 0, 2, 2, 1, 4);
     err |= ov5640_write(sensor, 0x460B, 0x35);
     err |= ov5640_set_exposure_limits(sensor, sysclk);
+    // The sensor gets warm, which makes dark areas brighter. Measure the black level for every frame (the default is
+    // only after a change of the gain) and use the lowest drive strength of the outputs, which produces less heat.
+    err |= ov5640_write(sensor, 0x4005, 0x1A);
+    err |= ov5640_write(sensor, 0x302C, 0x02);
     if (!sensor->status.binning) {
         for (size_t i = 0; i < MP_ARRAY_SIZE(ov5640_analog_regs); i++) {
             err |= ov5640_write(sensor, ov5640_analog_regs[i].reg, ov5640_analog_regs[i].value);
